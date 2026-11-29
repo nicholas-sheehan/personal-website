@@ -257,5 +257,21 @@ class TestStarMarkup(unittest.TestCase):
         self.assertIn('role="img" aria-label="Rated', build_film_html([film]))
 
 
+class TestTemplate(unittest.TestCase):
+    def setUp(self):
+        import build
+        self.build = build
+        with open(build.TEMPLATE_PATH, encoding="utf-8") as f:
+            self.template = f.read()
+
+    def test_every_marker_appears_exactly_once(self):
+        for tag in self.build.MARKERS:
+            self.assertEqual(self.template.count(f"<!-- {tag}:start -->"), 1, tag)
+            self.assertEqual(self.template.count(f"<!-- {tag}:end -->"), 1, tag)
+
+    def test_no_goodreads_hidden_block(self):
+        self.assertNotIn("<!-- goodreads:start -->", self.template)
+
+
 if __name__ == "__main__":
     unittest.main()

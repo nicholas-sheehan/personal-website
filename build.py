@@ -106,14 +106,26 @@ TMDB_API = "https://api.themoviedb.org/3"
 TMDB_IMG = "https://image.tmdb.org/t/p/w300"
 
 INDEX_PATH = "index.html"
-STYLE_PATH = "style.css"
-OG_IMAGE_PATH = "og-image.png"
 OG_HASH_PATH = ".og-image-hash"
-SITEMAP_PATH = "sitemap.xml"
-FAVICON_ICO_PATH = "favicon.ico"
-FAVICON_PNG_PATH = "favicon.png"
-FAVICON_192_PATH = "favicon-192.png"
-ASSETS_DIR = "assets"
+
+# ── Paths (absolute, so the build works from any working directory) ──
+TEMPLATE_PATH = os.path.join(_SCRIPT_DIR, "templates", "index.html")
+STATIC_DIR = os.path.join(_SCRIPT_DIR, "static")     # copied verbatim into SITE_DIR
+SITE_DIR = os.path.join(_SCRIPT_DIR, "_site")        # build output; gitignored, deployed by CI
+STYLE_PATH = os.path.join(_SCRIPT_DIR, "style.css")  # inlined into the page
+ASSETS_DIR = os.path.join(_SCRIPT_DIR, "assets")     # fonts for Pillow; not deployed
+FEED_STATUS_PATH = os.path.join(_SCRIPT_DIR, "feed-status.json")
+FAVICON_ICO_PATH = os.path.join(STATIC_DIR, "favicon.ico")
+FAVICON_PNG_PATH = os.path.join(STATIC_DIR, "favicon.png")
+FAVICON_192_PATH = os.path.join(STATIC_DIR, "favicon-192.png")
+
+# Every <!-- tag:start --> / <!-- tag:end --> pair in the template, each filled by the build.
+MARKERS = (
+    "meta", "style", "gravatar-avatar", "gravatar-name", "gravatar-tagline",
+    "gravatar-links", "gravatar-bio", "goodreads-now", "goodreads-read", "music",
+    "letterboxd", "instapaper", "updated", "jsonld", "analytics",
+)
+PLACEHOLDER = "<!-- build -->"  # the one line a marker block holds in the template
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1210,7 +1222,6 @@ GRAVATAR_AVATAR_PATTERN = _make_pattern("gravatar-avatar")
 GRAVATAR_NAME_PATTERN = _make_pattern("gravatar-name")
 GRAVATAR_TAGLINE_PATTERN = _make_pattern("gravatar-tagline")
 GRAVATAR_BIO_PATTERN = _make_pattern("gravatar-bio")
-GOODREADS_PATTERN = _make_pattern("goodreads")
 GOODREADS_NOW_PATTERN = _make_pattern("goodreads-now")
 GOODREADS_READ_PATTERN = _make_pattern("goodreads-read")
 LETTERBOXD_PATTERN = _make_pattern("letterboxd")
@@ -1287,7 +1298,6 @@ def cmd_auth():
 #  The build now records each source's outcome in feed-status.json; the
 #  feed-alerts job in build.yml opens/updates/closes GitHub issues from it.
 
-FEED_STATUS_PATH = "feed-status.json"
 _SECRET_ENV_VARS = (
     "GRAVATAR_API_KEY", "LASTFM_API_KEY", "TMDB_READ_ACCESS_TOKEN",
     "INSTAPAPER_CONSUMER_KEY", "INSTAPAPER_CONSUMER_SECRET",
