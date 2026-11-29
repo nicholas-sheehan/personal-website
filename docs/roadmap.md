@@ -213,6 +213,20 @@ Theatrical data experience. The biggest lift — requires a dedicated design ses
 - ~~**Require two approvers on PRs**~~ — decided against. Four-eyes requires a second human; enforcing it on a solo project is security theatre. The meaningful controls are branch protection + signed commits + bypass alerting + audit log. Revisit if collaborators are added.
 - [x] **Bot commit signing** — `github-actions[bot]` commits signed with a dedicated GPG key stored as `BOT_GPG_KEY` GitHub Secret. `gpg --batch --import` + `git config commit.gpgsign true` added to `build.yml` before the commit step. ✅
 
+**Goodreads RSS retirement fix** ✅ done 2026-11-29:
+- [x] Goodreads retired shelf RSS (`/review/list_rss/…`) for every user around 2026-10-28 — every build since logged `Goodreads fetch failed: HTTP Error 404` and kept stale content, so the Books panel and Now Reading strip froze for a month without CI going red. ✅
+- [x] Currently-reading now parsed from the public profile page; read shelf from the public `custom_widget` (title, author, rating, cover; book ID + full-size cover derived from the cover URL). `site.toml` takes `user_id` instead of RSS URLs. ✅
+- [x] Book synopses from Open Library (`search.json` → work `description`) — Goodreads book pages sit behind an AWS WAF challenge (HTTP 202, empty body). ✅
+- [x] Shelves fetched independently so one failing doesn't freeze the other; non-200 Goodreads responses treated as failures. ✅
+- [x] 19 new unit tests with trimmed real-response fixtures in `tests/fixtures/`. ✅
+- Lost vs. RSS: finished date and own review text in the book modal (both now behind Goodreads sign-in).
+
+**Follow-ups found during the Goodreads fix:**
+- [ ] **Feed-failure alerting** — a dead source only prints a warning; CI stays green. Open/update a GitHub Issue when any source fails, close it on recovery.
+- [ ] **Run `tests/test_build.py` in CI** — the unit tests exist but no workflow step runs them.
+- [ ] **Local Java for `html5validator`** — no JRE on the dev Mac, so local HTML validation can't run (`brew install openjdk`).
+- [ ] **CI deprecations** — `cloudflare/wrangler-action@v3` targets Node 20; `html5validator` builds via legacy `setup.py` (breaks in pip 25.3); `npx canceled … wrangler@4.169.0` noise in deploy logs.
+
 **Deferred — bundle with future iterations:**
 - [ ] **Worker KV caching for now-playing** — cache Last.fm response in Cloudflare KV for ~15 seconds so rapid page loads don't hammer the API. One extra step in the Worker fetch handler. Bundle with a future iteration rather than shipping alone.
 - [ ] **Boot sequence: skip on returning visits** — add a `sessionStorage` flag so the boot overlay is skipped for returning visitors; reduces artificial LCP delay from ~2.4–3.2s to near-zero on repeat loads. Bundle with iteration 15.

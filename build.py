@@ -2,21 +2,22 @@
 """
 Build script for nicsheehan.com
 
-Fetches data from seven sources and writes them into index.html:
+Fetches data from eight sources and writes them into index.html:
   1. site.toml — site metadata, analytics, and data source config
   2. Gravatar profile (via REST API — GRAVATAR_API_KEY env var for full data)
-  3. Goodreads "currently reading" and "read" shelves (via RSS — no auth needed)
+  3. Goodreads "currently reading" and "read" shelves (public profile page + shelf widget — no auth needed)
   4. Letterboxd recently watched films (via RSS — no auth needed)
   5. Instapaper starred/liked articles (via API — OAuth 1.0a)
   6. Last.fm top tracks this month (via REST API — LASTFM_API_KEY env var)
   7. TMDB (via REST API — TMDB_READ_ACCESS_TOKEN env var preferred, TMDB_API_KEY as fallback; for film poster/director data; graceful fallback if unset)
+  8. Open Library (via REST API — no auth needed; synopses for Goodreads read-shelf books)
 
 Usage:
     python build.py              # full build
     python build.py auth         # one-time: exchange Instapaper credentials for OAuth tokens
 
 Setup — site.toml:
-    Edit site.toml to set title, description, URL, analytics ID, and feed URLs.
+    Edit site.toml to set title, description, URL, analytics ID, and data source IDs / feed URLs.
     This file is the single source of truth for all configuration.
 
 Setup — Gravatar:
@@ -25,8 +26,9 @@ Setup — Gravatar:
     Set GRAVATAR_API_KEY env var for links and contact info (unauthenticated gives basic profile only).
 
 Setup — Goodreads:
-    Set sources.goodreads.currently_reading_rss and read_rss in site.toml.
-    Find your RSS URLs at: goodreads.com → My Books → shelf → RSS link
+    Set sources.goodreads.user_id in site.toml (the number in your profile URL,
+    goodreads.com/user/show/<user_id>). Goodreads retired shelf RSS in Oct 2026;
+    the build reads the public profile page and shelf widget instead.
 
 Setup — Letterboxd:
     Set sources.letterboxd.rss in site.toml.
@@ -57,6 +59,7 @@ from email.utils import parsedate
 import hashlib
 import hmac
 import html
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -81,8 +84,7 @@ with open(_CONFIG_PATH, "rb") as _f:
 
 SITE_URL = CONFIG["site"]["url"]
 
-GOODREADS_RSS = CONFIG["sources"]["goodreads"]["currently_reading_rss"]
-GOODREADS_READ_RSS = CONFIG["sources"]["goodreads"]["read_rss"]
+GOODREADS_USER_ID = str(CONFIG["sources"]["goodreads"]["user_id"])
 GOODREADS_READ_LIMIT = CONFIG["sources"]["goodreads"]["read_limit"]
 
 LETTERBOXD_RSS = CONFIG["sources"]["letterboxd"]["rss"]
@@ -115,74 +117,245 @@ ASSETS_DIR = "assets"
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Goodreads (RSS)
+#  Goodreads (public pages)
 # ══════════════════════════════════════════════════════════════════
+#
+#  Goodreads retired shelf RSS (/review/list_rss/…) for every user around
+#  2026-10-28, and shelf pages now require sign-in. Three public pages are
+#  still served without a login:
+#    • /user/show/{id}             profile — "Currently Reading" section
+#    • /review/custom_widget/{id}  embeddable widget — read shelf, newest first
+#  Synopses come from Open Library (see below). Full-size covers come from
+#  stripping the size suffix off the widget's cover URL.
+#  Lost vs. RSS: finished date and the user's own review text (both private now).
 
-def fetch_goodreads(rss_url: str, limit: int = 0) -> list[dict]:
-    """Return a list of {title, author, rating, cover, large_cover, description, finished, url} dicts from the RSS feed."""
-    req = urllib.request.Request(rss_url, headers={"User-Agent": "Mozilla/5.0"})
+GOODREADS_BASE = "https://www.goodreads.com"
+_GOODREADS_UA = "Mozilla/5.0 (compatible; nicsheehan.com build)"
+_GOODREADS_COVER_ID = re.compile(r"/(\d+)(?:\.[^/]*)?\.(?:jpg|png)$")
+_GOODREADS_SIZE_SUFFIX = re.compile(r"\._[A-Z]{2}\d+_(?=\.(?:jpg|png)$)")
+_GOODREADS_DESCRIPTION_LIMIT = 400
+
+
+def _goodreads_get(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": _GOODREADS_UA})
     with urllib.request.urlopen(req, timeout=15) as resp:
-        tree = ET.parse(resp)
+        # Goodreads' bot challenge answers 202 with an empty body — treat as failure
+        if resp.status != 200:
+            raise ValueError(f"HTTP {resp.status} (likely a bot challenge)")
+        return resp.read().decode("utf-8", errors="replace")
 
+
+def _goodreads_book(title: str, author: str, cover: str, book_id: str, rating: int = 0) -> dict:
+    """Build the dict shape that build_book_html() / build_now_reading_html() expect."""
+    return {
+        "title": title, "author": author or "Unknown", "rating": rating,
+        "cover": cover, "large_cover": _GOODREADS_SIZE_SUFFIX.sub("", cover),
+        "description": "", "has_review": False, "finished": "",
+        "book_id": book_id,
+        "url": f"{GOODREADS_BASE}/book/show/{book_id}" if book_id else "",
+    }
+
+
+class _ProfileCurrentlyReadingParser(HTMLParser):
+    """Collect books inside <div id="currentlyReadingReviews"> on a profile page.
+
+    Each book is an <div class="Updates"> holding a cover <img>, an
+    <a class="bookTitle" href="/book/show/{id}.Slug"> and an <a class="authorName">.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.books: list[dict] = []
+        self._depth = 0          # div nesting depth inside the section (0 = outside)
+        self._capture = None     # "title" | "author" while inside that <a>
+        self._cur = None         # book dict being filled
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        if tag == "div":
+            if self._depth:
+                self._depth += 1
+                if "Updates" in classes:
+                    self._cur = {"title": "", "author": "", "cover": "", "book_id": ""}
+                    self.books.append(self._cur)
+            elif a.get("id") == "currentlyReadingReviews":
+                self._depth = 1
+        elif self._depth and self._cur is not None:
+            if tag == "img" and not self._cur["cover"]:
+                self._cur["cover"] = a.get("src", "")
+            elif tag == "a" and "bookTitle" in classes:
+                m = re.match(r"/book/show/(\d+)", a.get("href", ""))
+                self._cur["book_id"] = m.group(1) if m else ""
+                self._capture = "title"
+            elif tag == "a" and "authorName" in classes:
+                self._capture = "author"
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._capture = None
+        elif tag == "div" and self._depth:
+            self._depth -= 1
+
+    def handle_data(self, data):
+        if self._capture and self._cur is not None:
+            self._cur[self._capture] += data
+
+
+def parse_goodreads_profile(page: str) -> list[dict]:
+    """Return currently-reading books from a Goodreads profile page (may be empty)."""
+    p = _ProfileCurrentlyReadingParser()
+    p.feed(page)
+    return [
+        _goodreads_book(b["title"].strip(), b["author"].strip(), b["cover"], b["book_id"])
+        for b in p.books if b["title"].strip()
+    ]
+
+
+class _WidgetParser(HTMLParser):
+    """Collect books from the custom_widget markup.
+
+    Each book is a <div class="gr_custom_each_container_"> holding a cover <img>,
+    star <img>s (src ending "_active.png" for filled stars), and title/author <a>s
+    inside <div class="gr_custom_title_"> / <div class="gr_custom_author_">.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.books: list[dict] = []
+        self._section = None     # which gr_custom_* div we're inside
+        self._in_link = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        if tag == "div":
+            if "gr_custom_each_container_" in cls:
+                self.books.append({"title": "", "author": "", "cover": "", "rating": 0})
+                self._section = None
+            elif cls.startswith("gr_custom_") and self.books:
+                self._section = cls.strip()
+        elif not self.books:
+            return
+        elif tag == "img":
+            src = a.get("src", "")
+            if self._section == "gr_custom_book_container_":
+                self.books[-1]["cover"] = src
+            elif self._section == "gr_custom_rating_" and src.endswith("_active.png"):
+                self.books[-1]["rating"] += 1
+        elif tag == "a":
+            self._in_link = True
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self._in_link = False
+        elif tag == "div":
+            self._section = None
+
+    def handle_data(self, data):
+        if not (self._in_link and self.books):
+            return
+        if self._section == "gr_custom_title_":
+            self.books[-1]["title"] += data
+        elif self._section == "gr_custom_author_":
+            self.books[-1]["author"] += data
+
+
+def parse_goodreads_widget(js: str, limit: int = 0) -> list[dict]:
+    """Return read-shelf books from the custom_widget JS response.
+
+    Raises ValueError if the response doesn't look like a widget at all, so a
+    format change surfaces as a fetch failure instead of an empty panel.
+    """
+    m = re.search(r"var widget_code = '(.*?)';?\s*\n", js, re.S)
+    if not m:
+        raise ValueError("Goodreads widget response has no widget_code")
+    # Undo JS string escaping (\" \/ \n \')
+    markup = re.sub(r"\\(.)", lambda e: "\n" if e.group(1) == "n" else e.group(1), m.group(1))
+    p = _WidgetParser()
+    p.feed(markup)
     books = []
-    for item in tree.findall(".//item"):
-        title_el      = item.find("title")
-        author_el     = item.find("author_name")
-        rating_el     = item.find("user_rating")
-        cover_el      = item.find("book_image_url")
-        large_cover_el = item.find("book_large_image_url")
-        desc_el       = item.find("book_description")
-        review_el     = item.find("user_review")
-        read_at_el    = item.find("user_read_at")
-        book_id_el    = item.find("book_id")
-        link_el       = item.find("link")
-
-        if title_el is None or title_el.text is None:
+    for b in p.books:
+        title = b["title"].strip()
+        if not title:
             continue
-
-        title  = title_el.text.strip()
-        author = author_el.text.strip() if author_el is not None and author_el.text else "Unknown"
-        rating_text = rating_el.text.strip() if rating_el is not None and rating_el.text else "0"
-        rating = min(int(rating_text), 5) if rating_text.isdigit() else 0
-        cover       = cover_el.text.strip() if cover_el is not None and cover_el.text else ""
-        large_cover = large_cover_el.text.strip() if large_cover_el is not None and large_cover_el.text else ""
-
-        # Description: user review takes priority over synopsis
-        review_raw = _strip_html(review_el.text.strip()) if review_el is not None and review_el.text else ""
-        if len(review_raw) > 400:
-            review_raw = review_raw[:397] + "…"
-        synopsis_raw = _strip_html(desc_el.text.strip()) if desc_el is not None and desc_el.text else ""
-        if len(synopsis_raw) > 400:
-            synopsis_raw = synopsis_raw[:397] + "…"
-        has_review = bool(review_raw)
-        description = review_raw if review_raw else synopsis_raw
-
-        # Finished date (read shelf only — currently-reading items have empty user_read_at)
-        finished = ""
-        if read_at_el is not None and read_at_el.text:
-            parsed = parsedate(read_at_el.text.strip())
-            if parsed:
-                try:
-                    finished = datetime(parsed[0], parsed[1], parsed[2]).strftime("Finished %B %Y")
-                except Exception:
-                    pass
-
-        # Prefer book page URL over review URL (review page is empty for unreviewed books)
-        if book_id_el is not None and book_id_el.text and book_id_el.text.strip().isdigit():
-            url = f"https://www.goodreads.com/book/show/{book_id_el.text.strip()}"
-        else:
-            url = _strip_tracking_params(link_el.text.strip()) if link_el is not None and link_el.text else ""
-
-        books.append({
-            "title": title, "author": author, "rating": rating,
-            "cover": cover, "large_cover": large_cover,
-            "description": description, "has_review": has_review, "finished": finished, "url": url,
-        })
-
+        cid = _GOODREADS_COVER_ID.search(b["cover"])
+        books.append(_goodreads_book(title, b["author"].strip(), b["cover"],
+                                     cid.group(1) if cid else "", min(b["rating"], 5)))
         if limit and len(books) >= limit:
             break
-
     return books
+
+
+def fetch_goodreads_currently_reading(user_id: str) -> list[dict]:
+    page = _goodreads_get(f"{GOODREADS_BASE}/user/show/{user_id}")
+    if f"/user/show/{user_id}" not in page:
+        raise ValueError("response doesn't look like the Goodreads profile page")
+    return parse_goodreads_profile(page)
+
+
+def fetch_goodreads_read(user_id: str, limit: int) -> list[dict]:
+    params = urllib.parse.urlencode({
+        "shelf": "read", "sort": "date_read", "order": "d", "num_books": limit,
+        "show_cover": 1, "show_rating": 1, "show_author": 1, "show_title": 1,
+        "cover_size": "medium",
+    })
+    return parse_goodreads_widget(
+        _goodreads_get(f"{GOODREADS_BASE}/review/custom_widget/{user_id}?{params}"), limit
+    )
+
+
+# ── Open Library (synopses for Goodreads books) ──
+#  Goodreads book pages sit behind an AWS WAF bot challenge (HTTP 202, empty body)
+#  so synopses come from Open Library instead: free, no key, build-time only.
+
+OPENLIBRARY_BASE = "https://openlibrary.org"
+_OPENLIBRARY_UA = "nicsheehan.com build (+https://www.nicsheehan.com)"
+
+
+def _openlibrary_get_json(path: str) -> dict:
+    req = urllib.request.Request(f"{OPENLIBRARY_BASE}{path}", headers={"User-Agent": _OPENLIBRARY_UA})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def parse_openlibrary_search(data: dict) -> str:
+    """Return the first work key (e.g. "/works/OL1974546W") from search.json, or ""."""
+    docs = data.get("docs") or []
+    key = docs[0].get("key", "") if docs and isinstance(docs[0], dict) else ""
+    return key if key.startswith("/works/") else ""
+
+
+def parse_openlibrary_work(data: dict) -> str:
+    """Return a work's description as plain text, capped for the modal ("" if none).
+
+    Open Library stores description as either a string or {"type": ..., "value": str}.
+    """
+    desc = data.get("description") or ""
+    if isinstance(desc, dict):
+        desc = desc.get("value") or ""
+    if not isinstance(desc, str):
+        return ""
+    text = _strip_html(re.sub(r"<br\s*/?>", " ", desc, flags=re.I))
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > _GOODREADS_DESCRIPTION_LIMIT:
+        text = text[:_GOODREADS_DESCRIPTION_LIMIT - 3] + "…"
+    return text
+
+
+def fetch_openlibrary_description(title: str, author: str) -> str:
+    q = urllib.parse.urlencode({"title": title, "author": author, "limit": 1, "fields": "key"})
+    key = parse_openlibrary_search(_openlibrary_get_json(f"/search.json?{q}"))
+    return parse_openlibrary_work(_openlibrary_get_json(f"{key}.json")) if key else ""
+
+
+def enrich_goodreads_books(books: list[dict]) -> None:
+    """Add a synopsis from Open Library to each book (best effort, in place)."""
+    for book in books:
+        try:
+            book["description"] = fetch_openlibrary_description(book["title"], book["author"])
+        except Exception as e:
+            print(f"  ⚠  Open Library synopsis for “{book['title']}” failed: {e}")
 
 
 def build_book_html(books: list[dict]) -> str:
@@ -1159,22 +1332,24 @@ def cmd_build():
         print(f"  ⚠  Gravatar fetch failed: {e} — keeping existing content")
 
     # ── Goodreads ──
-    if "YOUR_USER_ID" in GOODREADS_RSS:
-        print("⚠  Skipping Goodreads — update sources.goodreads in site.toml first.")
-    else:
-        print("Fetching Goodreads RSS…")
-        try:
-            books = fetch_goodreads(GOODREADS_RSS)
-            print(f"  Found {len(books)} book(s) on currently-reading shelf.")
-            src = inject(src, GOODREADS_PATTERN, build_book_html(books), "goodreads")
-            src = inject(src, GOODREADS_NOW_PATTERN, build_now_reading_html(books), "goodreads-now")
+    # Each shelf is fetched independently so one failing doesn't freeze the other.
+    print("Fetching Goodreads currently-reading (profile page)…")
+    try:
+        books = fetch_goodreads_currently_reading(GOODREADS_USER_ID)
+        print(f"  Found {len(books)} book(s) on currently-reading shelf.")
+        src = inject(src, GOODREADS_PATTERN, build_book_html(books), "goodreads")
+        src = inject(src, GOODREADS_NOW_PATTERN, build_now_reading_html(books), "goodreads-now")
+    except Exception as e:
+        print(f"  ⚠  Goodreads currently-reading fetch failed: {e} — keeping existing content")
 
-            print("Fetching Goodreads read shelf…")
-            read_books = fetch_goodreads(GOODREADS_READ_RSS, limit=GOODREADS_READ_LIMIT)
-            print(f"  Found {len(read_books)} book(s) on read shelf.")
-            src = inject(src, GOODREADS_READ_PATTERN, build_book_html(read_books), "goodreads-read")
-        except Exception as e:
-            print(f"  ⚠  Goodreads fetch failed: {e} — keeping existing content")
+    print("Fetching Goodreads read shelf (widget)…")
+    try:
+        read_books = fetch_goodreads_read(GOODREADS_USER_ID, GOODREADS_READ_LIMIT)
+        print(f"  Found {len(read_books)} book(s) on read shelf.")
+        enrich_goodreads_books(read_books)
+        src = inject(src, GOODREADS_READ_PATTERN, build_book_html(read_books), "goodreads-read")
+    except Exception as e:
+        print(f"  ⚠  Goodreads read shelf fetch failed: {e} — keeping existing content")
 
     # ── Letterboxd ──
     if "YOUR_USERNAME" in LETTERBOXD_RSS:
