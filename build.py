@@ -9,12 +9,13 @@ Fetches data from eight sources and writes them into index.html:
   4. Letterboxd recently watched films (via RSS — no auth needed)
   5. Instapaper starred/liked articles (via API — OAuth 1.0a)
   6. Last.fm top tracks this month (via REST API — LASTFM_API_KEY env var)
-  7. TMDB (via REST API — TMDB_READ_ACCESS_TOKEN env var preferred, TMDB_API_KEY as fallback; for film poster/director data; graceful fallback if unset)
+  7. TMDB (via REST API — TMDB_READ_ACCESS_TOKEN env var; for film poster/director data; graceful fallback if unset)
   8. Open Library (via REST API — no auth needed; synopses for Goodreads read-shelf books)
 
 Usage:
     python build.py              # full build
     python build.py auth         # one-time: exchange Instapaper credentials for OAuth tokens
+    python build.py favicons     # one-time: generate favicon.png, favicon-192.png and favicon.ico
 
 Setup — site.toml:
     Edit site.toml to set title, description, URL, analytics ID, and data source IDs / feed URLs.
@@ -48,8 +49,7 @@ Setup — Last.fm:
 
 Setup — TMDB:
     Create a free account at themoviedb.org and get credentials at themoviedb.org/settings/api.
-    Set TMDB_READ_ACCESS_TOKEN env var (API Read Access Token, v4) — preferred.
-    TMDB_API_KEY (v3 api_key) is accepted as a fallback.
+    Set TMDB_READ_ACCESS_TOKEN env var (API Read Access Token, v4).
     Falls back gracefully if unset — film modals show Letterboxd data only.
 """
 
@@ -101,7 +101,7 @@ LASTFM_USERNAME = CONFIG["sources"]["lastfm"]["username"]
 LASTFM_API_KEY = os.environ.get("LASTFM_API_KEY", "")
 LASTFM_LIMIT = CONFIG["sources"]["lastfm"]["limit"]
 
-TMDB_API_KEY = os.environ.get("TMDB_READ_ACCESS_TOKEN", "") or os.environ.get("TMDB_API_KEY", "")  # prefer v4 Read Access Token; fallback to v3 api_key
+TMDB_TOKEN = os.environ.get("TMDB_READ_ACCESS_TOKEN", "")  # v4 API Read Access Token (sent as a Bearer token)
 TMDB_API = "https://api.themoviedb.org/3"
 TMDB_IMG = "https://image.tmdb.org/t/p/w300"
 
@@ -150,7 +150,7 @@ def _goodreads_book(title: str, author: str, cover: str, book_id: str, rating: i
     return {
         "title": title, "author": author or "Unknown", "rating": rating,
         "cover": cover, "large_cover": _GOODREADS_SIZE_SUFFIX.sub("", cover),
-        "description": "", "has_review": False, "finished": "",
+        "description": "",
         "book_id": book_id,
         "url": f"{GOODREADS_BASE}/book/show/{book_id}" if book_id else "",
     }
@@ -383,17 +383,13 @@ def build_book_html(books: list[dict]) -> str:
         cover_src = book.get("large_cover") or book.get("cover", "")
         if cover_src:
             data += f' data-cover="{html.escape(cover_src, quote=True)}"'
-        if book.get("finished"):
-            data += f' data-finished="{html.escape(book["finished"], quote=True)}"'
         if book.get("description"):
             data += f' data-description="{html.escape(book["description"], quote=True)}"'
-        if book.get("has_review"):
-            data += ' data-has-review="true"'
         if book.get("url"):
             data += f' data-url="{html.escape(book["url"], quote=True)}"'
 
         if rating:
-            aria = f' aria-label="Rated {rating} out of 5"'
+            aria = f' role="img" aria-label="Rated {rating} out of 5"'
             stars_html = f'\n                  <span class="row-meta book-stars"{aria}>{"★" * rating}</span>'
         else:
             stars_html = ""
@@ -469,7 +465,7 @@ def fetch_letterboxd(rss_url: str, limit: int) -> list[dict]:
         rating = float(rating_el.text) if rating_el is not None and rating_el.text else None
 
         link_el = item.find("link")
-        url = link_el.text.strip() if link_el is not None and link_el.text else "#"
+        url = _safe_url(link_el.text.strip()) if link_el is not None and link_el.text else ""
 
         # Watched date from pubDate (RFC 2822)
         watched = ""
@@ -488,6 +484,13 @@ def fetch_letterboxd(rss_url: str, limit: int) -> list[dict]:
             break
 
     return films
+
+
+def _safe_url(url: str) -> str:
+    """Return url unchanged if its scheme is http or https, otherwise "" (blocks javascript:, data:, etc.)."""
+    if urllib.parse.urlparse(url or "").scheme in ("http", "https"):
+        return url
+    return ""
 
 
 def _strip_html(text: str) -> str:
@@ -596,7 +599,7 @@ def build_film_html(films: list[dict]) -> str:
             data += f' data-watched="{html.escape(film["watched"], quote=True)}"'
 
         if stars:
-            aria = f' aria-label="Rated {film["rating"]} out of 5"'
+            aria = f' role="img" aria-label="Rated {film["rating"]} out of 5"'
             stars_html = f'\n                  <span class="row-meta film-stars"{aria}>{stars}</span>'
         else:
             stars_html = ""
@@ -815,7 +818,9 @@ def build_gravatar_links_html(profile: dict, email: str = "") -> str:
     links = profile.get("links", [])
     lines = []
     for link in links:
-        url = link.get("url", "")
+        url = _safe_url(link.get("url", ""))
+        if not url:
+            continue
         domain = urllib.parse.urlparse(url).hostname or ""
         domain = domain.removeprefix("www.")
         if domain in _NAV_EXCLUDED_DOMAINS:
@@ -907,7 +912,6 @@ def save_tokens(tokens: dict):
     with open(INSTAPAPER_TOKEN_FILE, "w") as f:
         json.dump(tokens, f)
     print(f"  Tokens saved to {INSTAPAPER_TOKEN_FILE}")
-    print(f"  ⚠  Add {INSTAPAPER_TOKEN_FILE} to .gitignore — it contains secrets.")
 
 
 def load_tokens() -> dict:
@@ -963,7 +967,7 @@ def fetch_instapaper_starred(tokens: dict) -> list[dict]:
             continue
         articles.append({
             "title": item.get("title", "Untitled"),
-            "url": _strip_tracking_params(item.get("url", "#")),
+            "url": _safe_url(_strip_tracking_params(item.get("url", ""))),
             "description": item.get("description", ""),
         })
     return articles
@@ -988,8 +992,9 @@ def build_article_html(articles: list[dict]) -> str:
             f' role="button" tabindex="0"'
             f' data-modal-type="article"'
             f' data-title="{dt}"'
-            f' data-url="{u}"'
         )
+        if u:
+            data += f' data-url="{u}"'
         if domain:
             data += f' data-source="{html.escape(domain, quote=True)}"'
         desc = article.get("description", "")
@@ -1038,7 +1043,7 @@ def fetch_lastfm_top_tracks(username: str, api_key: str, limit: int) -> list[dic
             "title": track.get("name", ""),
             "artist": track.get("artist", {}).get("name", ""),
             "plays": int(track.get("playcount", 0) or 0),
-            "url": track.get("url", ""),
+            "url": _safe_url(track.get("url", "")),
         })
     return tracks
 
@@ -1257,7 +1262,7 @@ def _next_build_utc(now: datetime) -> datetime:
 def cmd_auth():
     """Interactive: exchange Instapaper credentials for tokens."""
     if INSTAPAPER_CONSUMER_KEY == "YOUR_CONSUMER_KEY":
-        print("⚠  Set INSTAPAPER_CONSUMER_KEY and INSTAPAPER_CONSUMER_SECRET in build.py first.")
+        print("⚠  Set the INSTAPAPER_CONSUMER_KEY and INSTAPAPER_CONSUMER_SECRET env vars first.")
         sys.exit(1)
 
     import getpass
@@ -1284,7 +1289,7 @@ def cmd_auth():
 
 FEED_STATUS_PATH = "feed-status.json"
 _SECRET_ENV_VARS = (
-    "GRAVATAR_API_KEY", "LASTFM_API_KEY", "TMDB_READ_ACCESS_TOKEN", "TMDB_API_KEY",
+    "GRAVATAR_API_KEY", "LASTFM_API_KEY", "TMDB_READ_ACCESS_TOKEN",
     "INSTAPAPER_CONSUMER_KEY", "INSTAPAPER_CONSUMER_SECRET",
     "INSTAPAPER_OAUTH_TOKEN", "INSTAPAPER_OAUTH_TOKEN_SECRET",
 )
@@ -1431,7 +1436,7 @@ def cmd_build():
             films = fetch_letterboxd(LETTERBOXD_RSS, LETTERBOXD_LIMIT)
             print(f"  Found {len(films)} recent film(s).")
             print("Enriching films via TMDB…")
-            films = enrich_films_with_tmdb(films, TMDB_API_KEY)
+            films = enrich_films_with_tmdb(films, TMDB_TOKEN)
             src = inject(src, LETTERBOXD_PATTERN, build_film_html(films), "letterboxd")
             feeds.ok("letterboxd")
         except Exception as e:
@@ -1558,7 +1563,7 @@ def cmd_favicons():
 
     font_path = os.path.join(ASSETS_DIR, "JetBrainsMono-Bold.ttf")
     if not os.path.exists(font_path):
-        print(f"⚠  Font not found at {font_path} — run Task 1 first.")
+        print(f"⚠  Font not found at {font_path} — the bundled JetBrains Mono font is missing from assets/.")
         return
 
     print("Generating favicons…")

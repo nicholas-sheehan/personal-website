@@ -137,9 +137,10 @@ class TestGoodreadsWidgetParser(unittest.TestCase):
 
     def test_fields_match_build_book_html_contract(self):
         for key in ("title", "author", "rating", "cover", "large_cover",
-                    "description", "has_review", "finished", "url"):
+                    "description", "url"):
             self.assertIn(key, self.books[0])
-        self.assertFalse(self.books[0]["has_review"])
+        for dead in ("has_review", "finished"):
+            self.assertNotIn(dead, self.books[0])
 
     def test_garbage_raises(self):
         """A changed widget format must fail loudly, not silently render nothing."""
@@ -233,6 +234,27 @@ class TestFeedStatus(unittest.TestCase):
                 data = json.load(f)
         self.assertEqual(data["sources"]["gravatar"]["status"], "ok")
         self.assertIn("generated_at", data)
+
+
+class TestSafeUrl(unittest.TestCase):
+    def test_http_and_https_pass_through(self):
+        from build import _safe_url
+        self.assertEqual(_safe_url("http://a.b/c"), "http://a.b/c")
+        self.assertEqual(_safe_url("https://a.b/c"), "https://a.b/c")
+
+    def test_other_schemes_and_junk_are_dropped(self):
+        from build import _safe_url
+        for bad in ("javascript:alert(1)", "#", "", "data:text/html,x"):
+            self.assertEqual(_safe_url(bad), "", bad)
+
+
+class TestStarMarkup(unittest.TestCase):
+    def test_star_spans_have_img_role(self):
+        from build import build_book_html, build_film_html
+        book = {"title": "B", "author": "A", "rating": 4}
+        film = {"title": "F", "year": "2020", "rating": 3.5}
+        self.assertIn('role="img" aria-label="Rated', build_book_html([book]))
+        self.assertIn('role="img" aria-label="Rated', build_film_html([film]))
 
 
 if __name__ == "__main__":

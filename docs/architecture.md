@@ -34,7 +34,7 @@ flowchart TD
         NP[Now-playing fetch\npoll every 30s]
     end
 
-    subgraph worker["Cloudflare Worker — runtime\nnow-playing.b-tonic.workers.dev\nauto-deployed via CI on main push"]
+    subgraph worker["Cloudflare Worker — runtime\nnow-playing.b-tonic.workers.dev\ndeployed by the Deploy Worker workflow\non main pushes touching worker/**"]
         CW[Proxy: Last.fm\nuser.getRecentTracks]
     end
 
@@ -60,7 +60,7 @@ flowchart TD
 
 - **No runtime server** — Cloudflare Pages serves static files only. Zero infrastructure to maintain.
 - **Build-time content** — all external data is fetched by `build.py` and baked into `index.html`. The browser calls no external data APIs directly, with one exception below.
-- **Cloudflare Worker (now-playing)** — a small Cloudflare Worker at `now-playing.b-tonic.workers.dev` proxies Last.fm `user.getRecentTracks` at runtime. The browser polls it every 30 seconds to show a live "currently playing" strip. Auto-deployed by CI on push to `main` (`wrangler deploy` in the deploy job); `LASTFM_API_KEY` is stored as a Cloudflare secret, not a GitHub Secret. CORS allows `www.nicsheehan.com` and `staging.nicsheehan.pages.dev`.
+- **Cloudflare Worker (now-playing)** — a small Cloudflare Worker at `now-playing.b-tonic.workers.dev` proxies Last.fm `user.getRecentTracks` at runtime. The browser polls it every 30 seconds to show a live "currently playing" strip. Deployed by its own "Deploy Worker" workflow (`.github/workflows/worker.yml`, `wrangler deploy`), which runs on pushes to `main` that change `worker/**` or the workflow; `LASTFM_API_KEY` is stored as a Cloudflare secret, not a GitHub Secret. Responses are cached in memory for 20 s, and CORS allows `www.nicsheehan.com` and any `*.nicsheehan.pages.dev` preview origin.
 - **Inline CSS** — `style.css` is inlined into `index.html` at build time, eliminating a render-blocking request.
 - **Minimal JS** — no framework. Inline scripts only: boot sequence, item detail modal, countdown timer, Snake easter egg, now-playing fetch.
 - **Graceful degradation** — all external fetches are wrapped in try/except. If a source fails, existing content is preserved and the build continues. Each source's outcome (`ok` / `failed` / `skipped`) is written to `feed-status.json` (gitignored) so failures are still surfaced — see Feed alerts below.

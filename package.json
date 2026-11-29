@@ -1,0 +1,13 @@
+{
+  "name": "nicsheehan-site",
+  "private": true,
+  "scripts": {
+    "lint:html": "html-validate _site/*.html",
+    "lint:css": "stylelint style.css",
+    "test": "node --test tests/feed-alerts.test.js worker/index.test.js"
+  },
+  "devDependencies": {
+    "html-validate": "^11.23.0",
+    "stylelint": "^17.16.0"
+  }
+}
