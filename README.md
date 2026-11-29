@@ -40,8 +40,7 @@ These are configured in the repo under Settings → Secrets and variables → Ac
 | `INSTAPAPER_OAUTH_TOKEN` | Instapaper user token (generated via `build.py auth`) |
 | `INSTAPAPER_OAUTH_TOKEN_SECRET` | Instapaper user token secret |
 | `LASTFM_API_KEY` | Last.fm API key for the static build (top-5 monthly tracks). A **separate copy** of this key is also stored as a Cloudflare secret for the now-playing Worker — see [Worker deployment](#worker-deployment). |
-| `TMDB_READ_ACCESS_TOKEN` | TMDB API Read Access Token (v4) for film posters/director/synopsis — preferred over `TMDB_API_KEY`. Get from themoviedb.org/settings/api under "API Read Access Token". |
-| `TMDB_API_KEY` | Legacy TMDB v3 API key — kept as fallback if `TMDB_READ_ACCESS_TOKEN` is unset |
+| `TMDB_READ_ACCESS_TOKEN` | TMDB API Read Access Token (v4) for film posters/director/synopsis. Get from themoviedb.org/settings/api under "API Read Access Token". |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API token with "Cloudflare Pages: Edit" + "Workers Scripts: Edit" permissions — used by CI to deploy Pages and the now-playing Worker via wrangler |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID — used alongside the API token for Pages deployment |
 | `BOT_GPG_KEY` | Armored GPG private key used by CI to sign bot commits (`github-actions[bot]`). Generated locally, registered public key on GitHub account for "Verified" badge. |
