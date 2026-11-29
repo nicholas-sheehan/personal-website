@@ -495,14 +495,14 @@ updates:
 **`.gitignore`:** no change needed for `_site/`, `node_modules/`, `feed-status.json` (already listed).
 
 - [x] **Step 1:** Create `static/_headers` and `static/404.html`.
-- [ ] **Step 2:** CSP check: failing tests, implement, pass.
-- [ ] **Step 3:** Replace `build.yml`; update `push-detector.yml` and `worker.yml`; add `dependabot.yml`; apply SHA pins.
-- [ ] **Step 4:** Minimal doc truth-fixes only: README "Running locally" now says output is in `_site/`; remove statements about the bot committing `index.html`. Leave the rest for PR C.
-- [ ] **Step 5:** Commit: `feat: headers and 404 in repo, single-job CI with PR previews, pinned actions`.
+- [x] **Step 2:** CSP check: failing tests, implement, pass.
+- [x] **Step 3:** Replace `build.yml`; update `push-detector.yml` and `worker.yml`; add `dependabot.yml`; apply SHA pins.
+- [x] **Step 4:** Minimal doc truth-fixes only: README "Running locally" now says output is in `_site/`; remove statements about the bot committing `index.html`. Leave the rest for PR C.
+- [x] **Step 5:** Commit: `feat: headers and 404 in repo, single-job CI with PR previews, pinned actions`.
 
 ### Task 8: Verify and ship PR B
 
-- [ ] **Step 1: Local.** The live `feeds.json` does not exist yet, so point at the fixture: `LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py`, then `python3 -m unittest tests.test_build && npm test && npm run lint:html && npm run lint:css`. All exit 0. Open `_site/index.html` in the built-in browser and confirm the layout matches production apart from the missing countdown.
+- [x] **Step 1: Local.** The live `feeds.json` does not exist yet, so point at the fixture: `LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py`, then `python3 -m unittest tests.test_build && npm test && npm run lint:html && npm run lint:css`. All exit 0. Open `_site/index.html` in the built-in browser and confirm the layout matches production apart from the missing countdown.
 - [ ] **Step 2:** With the owner's approval, push and open a PR `feat/restructure` → `main`. This is the first run of the new workflow; CI has real secrets, so every source fetches fresh.
 - [ ] **Step 3: Preview checks** on `https://pr-<N>.nicsheehan.pages.dev`:
   - Page renders with all four panels and both status strips; the now-playing strip appears (proves Worker CORS for previews).

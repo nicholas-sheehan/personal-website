@@ -1502,6 +1502,49 @@ def render_page(template: str, data: dict, now: datetime) -> str:
     return src
 
 
+# ── CSP check ── the CSP lives in static/_headers; a new image host (e.g. Goodreads
+#  moving covers to another CDN) would render as broken images, so flag it as a
+#  "csp" feed failure, which opens an alert issue.
+
+_IMG_URL_ATTRS = re.compile(r'<img\b[^>]*?\ssrc="([^"]*)"|\sdata-(?:cover|poster)="([^"]*)"', re.I)
+
+
+def _csp_img_sources(headers_text: str) -> list:
+    """Host sources of the img-src directive in a Cloudflare Pages _headers file."""
+    for line in headers_text.splitlines():
+        name, _, value = line.strip().partition(":")
+        if name.lower() != "content-security-policy":
+            continue
+        for directive in value.split(";"):
+            parts = directive.split()
+            if parts and parts[0].lower() == "img-src":
+                # Keep host sources; drop keywords ('self') and scheme sources (data:)
+                return [re.sub(r"^https?://", "", p).lower() for p in parts[1:]
+                        if not p.startswith("'") and not p.endswith(":")]
+    return []
+
+
+def _host_allowed(host: str, sources: list) -> bool:
+    for src in sources:
+        if src.startswith("*."):
+            if host.endswith(src[1:]):  # "*.example.com" matches subdomains, not the apex
+                return True
+        elif host == src:
+            return True
+    return False
+
+
+def csp_missing_image_hosts(page_html: str, headers_text: str) -> list:
+    """Hosts of http(s) image URLs on the page that img-src does not allow (sorted, unique)."""
+    sources = _csp_img_sources(headers_text)
+    hosts = set()
+    for m in _IMG_URL_ATTRS.finditer(page_html):
+        url = urllib.parse.urlparse(html.unescape(m.group(1) or m.group(2) or ""))
+        if url.scheme in ("http", "https") and url.hostname:
+            hosts.add(url.hostname.lower())
+    return sorted(h for h in hosts if not _host_allowed(h, sources))
+
+
 def cmd_build():
     """Main build: fetch every source (falling back to last-good data), render into SITE_DIR.
 
@@ -1570,6 +1613,13 @@ def cmd_build():
     now = datetime.now(timezone.utc)
     with open(TEMPLATE_PATH, "r", encoding="utf-8") as f:
         page = render_page(f.read(), data, now)
+    with open(os.path.join(STATIC_DIR, "_headers"), "r", encoding="utf-8") as f:
+        blocked = csp_missing_image_hosts(page, f.read())
+    if blocked:
+        feeds.failed("csp", ValueError("image hosts not in CSP img-src: " + ", ".join(blocked)))
+        print(f"  ⚠  Image hosts not allowed by the CSP: {', '.join(blocked)}")
+    else:
+        feeds.ok("csp")
 
     # ── Assemble _site/ ──
     if os.path.exists(SITE_DIR):

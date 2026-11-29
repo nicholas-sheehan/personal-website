@@ -532,5 +532,30 @@ class TestBuildSmoke(unittest.TestCase):
         self.assertTrue(os.path.exists(self.status_path))
 
 
+class TestCspCheck(unittest.TestCase):
+    """Image hosts on the page must be allowed by img-src in static/_headers."""
+
+    def setUp(self):
+        import build
+        with open(os.path.join(build.STATIC_DIR, "_headers"), encoding="utf-8") as f:
+            self.headers = f.read()
+        self.check = build.csp_missing_image_hosts
+
+    def test_allowed_hosts_pass(self):
+        page = ('<img class="avatar" src="https://0.gravatar.com/avatar/x?s=192">'
+                '<div data-cover="https://i.gr-assets.com/a.jpg"></div>'
+                '<div data-poster="https://image.tmdb.org/t/p/w300/b.jpg"></div>')
+        self.assertEqual(self.check(page, self.headers), [])
+
+    def test_unknown_host_reported(self):
+        page = ('<div data-cover="https://m.media-amazon.com/x.jpg"></div>'
+                '<div data-cover="https://m.media-amazon.com/y.jpg"></div>')
+        self.assertEqual(self.check(page, self.headers), ["m.media-amazon.com"])
+
+    def test_wildcard_does_not_match_apex_lookalike(self):
+        page = '<img src="https://evilgravatar.com/a.png">'
+        self.assertEqual(self.check(page, self.headers), ["evilgravatar.com"])
+
+
 if __name__ == "__main__":
     unittest.main()
