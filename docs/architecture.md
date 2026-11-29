@@ -8,7 +8,8 @@ nicsheehan.com is a fully headless static site. All content is fetched from exte
 flowchart TD
     subgraph sources["External Sources — build time"]
         GV[Gravatar API]
-        GR[Goodreads RSS]
+        GR[Goodreads public pages\nprofile · shelf widget]
+        OL[Open Library API\nbook synopses]
         LB[Letterboxd RSS]
         IP[Instapaper API]
         LF[Last.fm API]

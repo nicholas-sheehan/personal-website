@@ -15,7 +15,7 @@ See [docs/architecture.md](docs/architecture.md) for a full diagram of the build
 | **Site metadata** | `site.toml` | Edit `site.toml` — title, description, OG tags, analytics, and data source URLs. `site.title` and `site.description` are reused for OG and Twitter tags. See inline comments in the file for details. Push or run the build to apply. |
 | **Name, bio, tagline, avatar** | [Gravatar](https://gravatar.com/profile) | Edit your Gravatar profile. Name, job title, company, location, and description are all pulled automatically. |
 | **Nav links** | [Gravatar](https://gravatar.com/profile) | Add/remove/reorder links on your Gravatar profile. Email is pulled from Gravatar contact info. |
-| **Currently reading** | [Goodreads](https://www.goodreads.com) | Update your "Currently Reading" shelf on Goodreads. The site reads your public RSS feed. |
+| **Currently reading** | [Goodreads](https://www.goodreads.com) | Update your "Currently Reading" and "Read" shelves on Goodreads. The site reads your public profile page and shelf widget (Goodreads retired shelf RSS in Oct 2026); book synopses come from [Open Library](https://openlibrary.org). |
 | **Recently watched** | [Letterboxd](https://letterboxd.com) | Log and rate films on Letterboxd. The 5 most recent entries are shown via RSS. |
 | **Reads I recommend** | [Instapaper](https://www.instapaper.com) | Star articles in Instapaper. The 5 most recent starred articles are shown. |
 | **Listening to lately** | [Last.fm](https://www.last.fm) | Your top 5 tracks of the current month are pulled automatically via the Last.fm API. |
@@ -60,7 +60,7 @@ TMDB_READ_ACCESS_TOKEN="your-token" \
 python3 build.py
 ```
 
-Goodreads and Letterboxd use public RSS feeds and work without any credentials.
+Goodreads (public profile page + shelf widget), Open Library and Letterboxd (RSS) work without any credentials.
 
 ## Worker deployment
 

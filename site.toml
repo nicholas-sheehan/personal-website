@@ -15,8 +15,7 @@ goatcounter = "nicsheehan"  # {value}.goatcounter.com
 username = "nicsheehanau"
 
 [sources.goodreads]
-currently_reading_rss = "https://www.goodreads.com/review/list_rss/175639385?shelf=currently-reading"
-read_rss = "https://www.goodreads.com/review/list_rss/175639385?shelf=read"
+user_id = "175639385"  # goodreads.com/user/show/{user_id} — shelf RSS was retired Oct 2026
 read_limit = 5
 
 [sources.letterboxd]

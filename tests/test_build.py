@@ -71,5 +71,115 @@ class TestTmdbHeaderAuth(unittest.TestCase):
         self.assertIn(token, headers["Authorization"])
 
 
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+
+def _fixture(name: str) -> str:
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
+        return f.read()
+
+
+class TestGoodreadsProfileParser(unittest.TestCase):
+    """Currently-reading shelf, parsed from the public profile page."""
+
+    def setUp(self):
+        from build import parse_goodreads_profile
+        self.books = parse_goodreads_profile(_fixture("goodreads_profile.html"))
+
+    def test_finds_currently_reading_book(self):
+        self.assertEqual(len(self.books), 1)
+        self.assertEqual(self.books[0]["title"], "Mindfulness in Plain English")
+        self.assertEqual(self.books[0]["author"], "Henepola Gunaratana")
+
+    def test_links_to_book_page_by_id(self):
+        self.assertEqual(self.books[0]["book_id"], "64369")
+        self.assertEqual(self.books[0]["url"], "https://www.goodreads.com/book/show/64369")
+
+    def test_cover_extracted(self):
+        self.assertIn("64369", self.books[0]["cover"])
+
+    def test_no_section_returns_empty(self):
+        from build import parse_goodreads_profile
+        self.assertEqual(parse_goodreads_profile("<html><body>nothing</body></html>"), [])
+
+
+class TestGoodreadsWidgetParser(unittest.TestCase):
+    """Read shelf, parsed from the public custom_widget JS."""
+
+    def setUp(self):
+        from build import parse_goodreads_widget
+        self.parse = parse_goodreads_widget
+        self.books = parse_goodreads_widget(_fixture("goodreads_widget.js"))
+
+    def test_parses_all_books_in_order(self):
+        self.assertEqual(
+            [b["title"] for b in self.books],
+            ["Into the Wild", "Mr Loverman", "Thunderball", "The Rain Heron", "The Long Good-Bye"],
+        )
+
+    def test_author(self):
+        self.assertEqual(self.books[0]["author"], "Jon Krakauer")
+
+    def test_rating_counts_active_stars(self):
+        self.assertEqual(self.books[0]["rating"], 4)   # "really liked it"
+        self.assertEqual(self.books[3]["rating"], 2)   # "it was ok"
+
+    def test_book_id_and_url_from_cover(self):
+        self.assertEqual(self.books[0]["book_id"], "19277002")
+        self.assertEqual(self.books[0]["url"], "https://www.goodreads.com/book/show/19277002")
+
+    def test_large_cover_strips_size_suffix(self):
+        self.assertTrue(self.books[0]["cover"].endswith("19277002._SX98_.jpg"))
+        self.assertTrue(self.books[0]["large_cover"].endswith("/19277002.jpg"))
+
+    def test_limit(self):
+        self.assertEqual(len(self.parse(_fixture("goodreads_widget.js"), limit=2)), 2)
+
+    def test_fields_match_build_book_html_contract(self):
+        for key in ("title", "author", "rating", "cover", "large_cover",
+                    "description", "has_review", "finished", "url"):
+            self.assertIn(key, self.books[0])
+        self.assertFalse(self.books[0]["has_review"])
+
+    def test_garbage_raises(self):
+        """A changed widget format must fail loudly, not silently render nothing."""
+        with self.assertRaises(ValueError):
+            self.parse("document.write('Goodreads is down')")
+
+
+class TestOpenLibraryParsers(unittest.TestCase):
+    def test_search_returns_first_work_key(self):
+        from build import parse_openlibrary_search
+        data = {"numFound": 2, "docs": [{"key": "/works/OL1974546W"}, {"key": "/works/OL2W"}]}
+        self.assertEqual(parse_openlibrary_search(data), "/works/OL1974546W")
+
+    def test_search_no_results(self):
+        from build import parse_openlibrary_search
+        self.assertEqual(parse_openlibrary_search({"numFound": 0, "docs": []}), "")
+
+    def test_search_ignores_non_work_keys(self):
+        from build import parse_openlibrary_search
+        self.assertEqual(parse_openlibrary_search({"docs": [{"key": "/authors/OL1A"}]}), "")
+
+    def test_work_description_string(self):
+        from build import parse_openlibrary_work
+        self.assertEqual(parse_openlibrary_work({"description": "A  plain\nsynopsis."}), "A plain synopsis.")
+
+    def test_work_description_typed_value(self):
+        from build import parse_openlibrary_work
+        data = {"description": {"type": "/type/text", "value": "First<br/>Second &amp; last"}}
+        self.assertEqual(parse_openlibrary_work(data), "First Second & last")
+
+    def test_work_without_description(self):
+        from build import parse_openlibrary_work
+        self.assertEqual(parse_openlibrary_work({"title": "x"}), "")
+
+    def test_work_description_capped(self):
+        from build import parse_openlibrary_work
+        text = parse_openlibrary_work({"description": "word " * 200})
+        self.assertLessEqual(len(text), 400)
+        self.assertTrue(text.endswith("…"))
+
+
 if __name__ == "__main__":
     unittest.main()
