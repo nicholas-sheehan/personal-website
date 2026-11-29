@@ -297,14 +297,14 @@ last_good_url = "https://nicsheehan.pages.dev/feeds.json"
 6. Assemble: remove `SITE_DIR`, copy `STATIC_DIR` to it, then write `index.html`, `sitemap.xml` and `feeds.json` into it. Call `generate_og_image(profile, SITE_DIR/og-image.png)`; when it returns `False` the copied fallback stays.
 7. Write `feed-status.json` and print the summary line.
 
-- [ ] **Step 1: Failing tests** (patch `build.SITE_DIR` and `build.FEED_STATUS_PATH` to a temp dir, patch `build.generate_og_image` to return `False`, patch every `fetch_*` to raise):
+- [x] **Step 1: Failing tests** (patch `build.SITE_DIR` and `build.FEED_STATUS_PATH` to a temp dir, patch `build.generate_og_image` to return `False`, patch every `fetch_*` to raise):
   - `TestBuildSmoke.test_renders_from_last_good_when_every_fetch_fails`: `load_last_good` patched to return the fixture's sources. After `cmd_build()`: `index.html` exists, contains the fixture's book title and film title, and does not contain `<!-- build -->`; `feeds.json` `sources` equals the fixture's; `404.html`, `_headers`, `og-image.png` and `sitemap.xml` exist; the six sources are `failed` in `feed-status.json`.
   - `TestBuildSmoke.test_exits_when_a_source_has_no_data`: `load_last_good` returns `{}`; `cmd_build()` raises `SystemExit` with code 1; `SITE_DIR/index.html` does not exist; `feed-status.json` exists.
   - `TestInject.test_missing_marker_raises`.
-- [ ] **Step 2:** Run; expect failures (Task 7 files `404.html` and `_headers` are also needed; create them first if you prefer, or expect that one assertion to fail until Task 7).
-- [ ] **Step 3:** Implement. Update the module docstring: sources, usage (`build.py`, `build.py auth`, `build.py favicons`), and the fact that output goes to `_site/`.
-- [ ] **Step 4:** Run `python3 -m unittest tests.test_build`; expect pass.
-- [ ] **Step 5:** Commit: `refactor(build): render template into _site/, never write back to the repo`.
+- [x] **Step 2:** Run; expect failures (Task 7 files `404.html` and `_headers` are also needed; create them first if you prefer, or expect that one assertion to fail until Task 7).
+- [x] **Step 3:** Implement. Update the module docstring: sources, usage (`build.py`, `build.py auth`, `build.py favicons`), and the fact that output goes to `_site/`.
+- [x] **Step 4:** Run `python3 -m unittest tests.test_build`; expect pass.
+- [x] **Step 5:** Commit: `refactor(build): render template into _site/, never write back to the repo`.
 
 ### Task 7: Headers, 404 page, CSP check, and the workflow
 
@@ -494,7 +494,7 @@ updates:
 
 **`.gitignore`:** no change needed for `_site/`, `node_modules/`, `feed-status.json` (already listed).
 
-- [ ] **Step 1:** Create `static/_headers` and `static/404.html`.
+- [x] **Step 1:** Create `static/_headers` and `static/404.html`.
 - [ ] **Step 2:** CSP check: failing tests, implement, pass.
 - [ ] **Step 3:** Replace `build.yml`; update `push-detector.yml` and `worker.yml`; add `dependabot.yml`; apply SHA pins.
 - [ ] **Step 4:** Minimal doc truth-fixes only: README "Running locally" now says output is in `_site/`; remove statements about the bot committing `index.html`. Leave the rest for PR C.

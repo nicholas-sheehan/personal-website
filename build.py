@@ -2,20 +2,30 @@
 """
 Build script for nicsheehan.com
 
-Fetches data from eight sources and writes them into index.html:
-  1. site.toml — site metadata, analytics, and data source config
-  2. Gravatar profile (via REST API — GRAVATAR_API_KEY env var for full data)
+Fetches eight sources, renders templates/index.html plus static/ into _site/
+(gitignored; CI deploys it). Nothing is written back to the repo.
+  1. site.toml — site metadata, analytics, data source config, last-good URL
+  2. Gravatar profile (via REST API — GRAVATAR_API_KEY env var; skipped without it)
   3. Goodreads "currently reading" and "read" shelves (public profile page + shelf widget — no auth needed)
   4. Letterboxd recently watched films (via RSS — no auth needed)
   5. Instapaper starred/liked articles (via API — OAuth 1.0a)
   6. Last.fm top tracks this month (via REST API — LASTFM_API_KEY env var)
-  7. TMDB (via REST API — TMDB_READ_ACCESS_TOKEN env var; for film poster/director data; graceful fallback if unset)
+  7. TMDB (via REST API — TMDB_READ_ACCESS_TOKEN env var; film poster/director/synopsis)
   8. Open Library (via REST API — no auth needed; synopses for Goodreads read-shelf books)
 
+Each build first loads the last good data from feeds.json on the live site
+(site.toml [build] last_good_url, or the LAST_GOOD_URL env var: a URL or local
+path). A source that fails or is skipped keeps its last good content, and the
+outcome is recorded in feed-status.json for the CI feed-alerts job. If a source
+has neither fresh nor last-good data, the build exits 1 and writes no _site/.
+
 Usage:
-    python build.py              # full build
+    python build.py              # full build into _site/
     python build.py auth         # one-time: exchange Instapaper credentials for OAuth tokens
-    python build.py favicons     # one-time: generate favicon.png, favicon-192.png and favicon.ico
+    python build.py favicons     # one-time: regenerate static/favicon.png, favicon-192.png, favicon.ico
+
+    Local build without secrets (the live feeds.json supplies skipped sources):
+        LAST_GOOD_URL=tests/fixtures/feeds.json python build.py
 
 Setup — site.toml:
     Edit site.toml to set title, description, URL, analytics ID, and data source IDs / feed URLs.
@@ -54,7 +64,7 @@ Setup — TMDB:
 """
 
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.utils import parsedate
 import hashlib
 import hmac
@@ -106,9 +116,6 @@ LASTFM_LIMIT = CONFIG["sources"]["lastfm"]["limit"]
 TMDB_TOKEN = os.environ.get("TMDB_READ_ACCESS_TOKEN", "")  # v4 API Read Access Token (sent as a Bearer token)
 TMDB_API = "https://api.themoviedb.org/3"
 TMDB_IMG = "https://image.tmdb.org/t/p/w300"
-
-INDEX_PATH = "index.html"
-OG_HASH_PATH = ".og-image-hash"
 
 # ── Paths (absolute, so the build works from any working directory) ──
 TEMPLATE_PATH = os.path.join(_SCRIPT_DIR, "templates", "index.html")
@@ -728,8 +735,11 @@ def build_jsonld(profile: dict, site_url: str) -> str:
     return json.dumps(data, indent=2)
 
 
-def generate_og_image(profile: dict, output_path: str):
-    """Generate a 1200x630 OG image with avatar, name, and tagline."""
+def generate_og_image(profile: dict, output_path: str) -> bool:
+    """Generate a 1200x630 OG image with avatar, name, and tagline.
+
+    Returns False, writing nothing, if Pillow is missing or the avatar download fails.
+    """
     try:
         from PIL import Image, ImageDraw, ImageFont
         import io
@@ -804,7 +814,9 @@ def generate_og_image(profile: dict, output_path: str):
             )
             img.paste(avatar, (avatar_x, avatar_y), mask)
         except Exception as e:
-            print(f"  ⚠  Could not download avatar: {e}")
+            # Keep the static fallback image rather than publish one without the avatar
+            print(f"  ⚠  Could not download avatar: {e} — keeping the fallback OG image")
+            return False
 
     # Name and tagline
     text_x = avatar_x + avatar_size + 60
@@ -827,34 +839,11 @@ def generate_og_image(profile: dict, output_path: str):
     return True
 
 
-def _og_fingerprint(name: str, tagline: str, avatar_url: str) -> str:
-    """Compute SHA-256 fingerprint of OG image inputs."""
-    content = f"{name}|{tagline}|{avatar_url}"
-    return hashlib.sha256(content.encode()).hexdigest()
-
-
-def _og_inputs_changed(name: str, tagline: str, avatar_url: str, hash_path: str) -> bool:
-    """Return True if OG image inputs differ from the stored hash."""
-    new_hash = _og_fingerprint(name, tagline, avatar_url)
-    try:
-        with open(hash_path, "r") as f:
-            old_hash = f.read().strip()
-    except FileNotFoundError:
-        return True
-    return new_hash != old_hash
-
-
-def _save_og_hash(name: str, tagline: str, avatar_url: str, hash_path: str) -> None:
-    """Write current OG fingerprint to disk."""
-    with open(hash_path, "w") as f:
-        f.write(_og_fingerprint(name, tagline, avatar_url))
-
-
 _NAV_EXCLUDED_DOMAINS = frozenset({"goodreads.com", "letterboxd.com"})
 
 
-def build_gravatar_links_html(profile: dict, email: str = "") -> str:
-    """Build nav link buttons from Gravatar links + optional email.
+def build_gravatar_links_html(profile: dict) -> str:
+    """Build nav link buttons from Gravatar links + the profile's email (slim shape).
     Excludes Goodreads and Letterboxd — they have contextual panel footer links instead.
     """
     links = profile.get("links", [])
@@ -872,6 +861,7 @@ def build_gravatar_links_html(profile: dict, email: str = "") -> str:
         lines.append(
             f'                <a href="{url_esc}" class="system-nav-link" target="_blank" rel="noopener noreferrer">{label}</a>'
         )
+    email = profile.get("email", "")
     if email:
         lines.append(
             f'                <a href="mailto:{html.escape(email)}" class="system-nav-link">Email</a>'
@@ -1225,50 +1215,24 @@ def build_analytics_html(config: dict) -> str:
 #  HTML injection
 # ══════════════════════════════════════════════════════════════════
 
-def _strip_updated_block(src: str) -> str:
-    """Remove <!-- updated:start/end --> block for content-change comparison."""
-    return re.sub(
-        r'<!-- updated:start -->.*?<!-- updated:end -->',
-        '',
-        src,
-        flags=re.DOTALL,
-    )
-
-
-def _content_changed(old_src: str, new_src: str) -> bool:
-    """Return True if src changed beyond the updated timestamp block."""
-    return _strip_updated_block(old_src) != _strip_updated_block(new_src)
-
-
 def _make_pattern(tag: str) -> re.Pattern:
     return re.compile(
         rf"(<!-- {tag}:start -->)\n.*?\n(\s*<!-- {tag}:end -->)",
         re.DOTALL,
     )
 
-META_PATTERN = _make_pattern("meta")
-ANALYTICS_PATTERN = _make_pattern("analytics")
-JSONLD_PATTERN = _make_pattern("jsonld")
-GRAVATAR_LINKS_PATTERN = _make_pattern("gravatar-links")
-GRAVATAR_AVATAR_PATTERN = _make_pattern("gravatar-avatar")
-GRAVATAR_NAME_PATTERN = _make_pattern("gravatar-name")
-GRAVATAR_TAGLINE_PATTERN = _make_pattern("gravatar-tagline")
-GRAVATAR_BIO_PATTERN = _make_pattern("gravatar-bio")
-GOODREADS_NOW_PATTERN = _make_pattern("goodreads-now")
-GOODREADS_READ_PATTERN = _make_pattern("goodreads-read")
-LETTERBOXD_PATTERN = _make_pattern("letterboxd")
-INSTAPAPER_PATTERN = _make_pattern("instapaper")
-MUSIC_PATTERN = _make_pattern("music")
-UPDATED_PATTERN = _make_pattern("updated")
-STYLE_PATTERN = _make_pattern("style")
+_PATTERNS = {tag: _make_pattern(tag) for tag in MARKERS}
 
 
 def inject(html_src: str, pattern: re.Pattern, new_content: str, label: str) -> str:
-    """Replace content between start/end markers."""
-    replacement = rf"\1\n{new_content}\n\2"
-    result, count = pattern.subn(replacement, html_src)
+    """Replace content between start/end markers. Raises if the markers are missing.
+
+    A function replacement keeps backslashes in new_content literal (CSS escapes,
+    JSON) instead of being read as regex group references.
+    """
+    result, count = pattern.subn(lambda m: f"{m.group(1)}\n{new_content}\n{m.group(2)}", html_src)
     if count == 0:
-        print(f"WARNING: Could not find <!-- {label}:start/end --> markers in index.html")
+        raise RuntimeError(f"marker not found: {label}")
     return result
 
 
@@ -1293,14 +1257,6 @@ def update_sitemap(path: str, last_mod: datetime) -> None:
 # ══════════════════════════════════════════════════════════════════
 #  CLI
 # ══════════════════════════════════════════════════════════════════
-
-def _next_build_utc(now: datetime) -> datetime:
-    """Return the next scheduled 22:00 UTC build time strictly after now."""
-    today_build = now.replace(hour=22, minute=0, second=0, microsecond=0)
-    if now < today_build:
-        return today_build
-    return today_build + timedelta(days=1)
-
 
 def cmd_auth():
     """Interactive: exchange Instapaper credentials for tokens."""
@@ -1494,186 +1450,139 @@ class FeedStatus:
             f.write("\n")
 
 
+def _gravatar_blocks(profile: dict) -> dict:
+    """Marker blocks filled from the (slim) Gravatar profile."""
+    name = html.escape(profile.get("display_name", ""))
+    avatar_url = profile.get("avatar_url", "")
+    bio = profile.get("description", "")
+    jsonld = build_jsonld(profile, SITE_URL)
+    return {
+        "gravatar-avatar": (
+            f'        <img class="avatar" src="{html.escape(avatar_url)}?s=192" alt="{name}" width="72" height="72">'
+            if avatar_url else "        <!-- no avatar -->"
+        ),
+        "gravatar-name": f"        {name}",
+        "gravatar-tagline": f"        {html.escape(build_gravatar_tagline(profile))}",
+        "gravatar-links": build_gravatar_links_html(profile) or "                <!-- no links -->",
+        "gravatar-bio": f"        <p>{html.escape(bio)}</p>" if bio else "        <!-- no bio -->",
+        "jsonld": f'    <script type="application/ld+json">\n{jsonld}\n    </script>',
+    }
+
+
+def render_page(template: str, data: dict, now: datetime) -> str:
+    """Fill every marker block in the template. Raises if a marker is missing or left unfilled."""
+    lang = CONFIG["site"].get("lang", "en")
+    src = re.sub(r'<html\b[^>]*>', f'<html lang="{html.escape(lang)}">', template, count=1)
+
+    with open(STYLE_PATH, "r", encoding="utf-8") as f:
+        css = f.read()
+    built_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    built_human = now.strftime("%-d %b %Y at %H:%M UTC")
+    blocks = {
+        "meta": build_meta_html(CONFIG),
+        "style": f"  <style>\n{css}  </style>",
+        "analytics": build_analytics_html(CONFIG),
+        "goodreads-now": build_now_reading_html(data["goodreads-currently-reading"]),
+        "goodreads-read": build_book_html(data["goodreads-read"]),
+        "music": build_music_html(data["lastfm"]),
+        "letterboxd": build_film_html(data["letterboxd"]),
+        "instapaper": build_article_html(data["instapaper"]),
+        "updated": (
+            f'            <p class="colophon-timestamp">'
+            f'<span class="pulse-dot" aria-hidden="true"></span>'
+            f' Last build: <span class="colophon-buildtime" data-built="{built_iso}">{built_human}</span>'
+            f'</p>'
+        ),
+        **_gravatar_blocks(data["gravatar"]),
+    }
+    for tag in MARKERS:
+        src = inject(src, _PATTERNS[tag], blocks[tag], tag)
+    if PLACEHOLDER in src:
+        raise RuntimeError(f"template still contains {PLACEHOLDER} after rendering")
+    return src
+
+
 def cmd_build():
-    """Main build: fetch every source, update index.html and write feed-status.json."""
-    with open(INDEX_PATH, "r", encoding="utf-8") as f:
-        src = f.read()
+    """Main build: fetch every source (falling back to last-good data), render into SITE_DIR.
+
+    Writes nothing back to the repo. Exits 1, leaving SITE_DIR untouched, if any
+    source has neither fresh nor last-good data.
+    """
+    print(f"Loading last-good data from {LAST_GOOD_URL}…")
+    last_good = load_last_good(LAST_GOOD_URL)
 
     tokens = load_tokens()
     feeds = FeedStatus(secrets=[os.environ.get(v, "") for v in _SECRET_ENV_VARS]
                        + list((tokens or {}).values()))
 
-    # ── <html lang> (from site.toml) ──
-    lang = CONFIG["site"].get("lang", "en")
-    src = re.sub(r'<html\b[^>]*>', f'<html lang="{html.escape(lang)}">', src, count=1)
-    print(f"  Injecting lang={lang}\u2026")
-
-    # ── Meta tags (from site.toml) ──
-    print("Injecting meta tags from site.toml…")
-    src = inject(src, META_PATTERN, build_meta_html(CONFIG), "meta")
-
-    # ── Analytics (from site.toml) ──
-    print("Injecting analytics from site.toml…")
-    src = inject(src, ANALYTICS_PATTERN, build_analytics_html(CONFIG), "analytics")
-
-    # ── Gravatar ──
-    print("Fetching Gravatar profile…")
-    try:
-        profile = fetch_gravatar(GRAVATAR_USERNAME, GRAVATAR_API_KEY)
-        name = html.escape(profile.get("display_name", ""))
-        tagline = html.escape(build_gravatar_tagline(profile))
-        bio = profile.get("description", "")
-        avatar_url = profile.get("avatar_url", "")
-        if avatar_url:
-            avatar_html = f'        <img class="avatar" src="{html.escape(avatar_url)}?s=192" alt="{name}" width="72" height="72">'
-            src = inject(src, GRAVATAR_AVATAR_PATTERN, avatar_html, "gravatar-avatar")
-        if name:
-            src = inject(src, GRAVATAR_NAME_PATTERN, f"        {name}", "gravatar-name")
-        if tagline:
-            src = inject(src, GRAVATAR_TAGLINE_PATTERN, f"        {tagline}", "gravatar-tagline")
-        if bio:
-            bio_html = f"        <p>{html.escape(bio)}</p>"
-            src = inject(src, GRAVATAR_BIO_PATTERN, bio_html, "gravatar-bio")
-        contact_email = profile.get("contact_info", {}).get("email", "")
-        links_html = build_gravatar_links_html(profile, email=contact_email)
-        if links_html:
-            src = inject(src, GRAVATAR_LINKS_PATTERN, links_html, "gravatar-links")
-        jsonld = build_jsonld(profile, SITE_URL)
-        src = inject(src, JSONLD_PATTERN, f"    <script type=\"application/ld+json\">\n{jsonld}\n    </script>", "jsonld")
-        print(f"  Name: {name}, tagline: {tagline}, links: {len(profile.get('links', []))}")
-
-        # ── OG image ──
-        _name = profile.get("display_name", "")
-        _tagline = build_gravatar_tagline(profile)
-        _avatar = profile.get("avatar_url", "")
-        if _og_inputs_changed(_name, _tagline, _avatar, OG_HASH_PATH):
-            print("Generating OG image…")
-            if generate_og_image(profile, OG_IMAGE_PATH):
-                _save_og_hash(_name, _tagline, _avatar, OG_HASH_PATH)
-                print(f"  Saved {OG_IMAGE_PATH}")
-        else:
-            print("OG image inputs unchanged — skipping regeneration.")
-        feeds.ok("gravatar")
-    except Exception as e:
-        feeds.failed("gravatar", e)
-        print(f"  ⚠  Gravatar fetch failed: {e} — keeping existing content")
-
-    # ── Goodreads ──
-    # Each shelf is fetched independently so one failing doesn't freeze the other.
-    print("Fetching Goodreads currently-reading (profile page)…")
-    try:
-        books = fetch_goodreads_currently_reading(GOODREADS_USER_ID)
-        print(f"  Found {len(books)} book(s) on currently-reading shelf.")
-        src = inject(src, GOODREADS_PATTERN, build_book_html(books), "goodreads")
-        src = inject(src, GOODREADS_NOW_PATTERN, build_now_reading_html(books), "goodreads-now")
-        feeds.ok("goodreads-currently-reading")
-    except Exception as e:
-        feeds.failed("goodreads-currently-reading", e)
-        print(f"  ⚠  Goodreads currently-reading fetch failed: {e} — keeping existing content")
-
-    print("Fetching Goodreads read shelf (widget)…")
-    try:
-        read_books = fetch_goodreads_read(GOODREADS_USER_ID, GOODREADS_READ_LIMIT)
-        print(f"  Found {len(read_books)} book(s) on read shelf.")
-        enrich_goodreads_books(read_books)
-        src = inject(src, GOODREADS_READ_PATTERN, build_book_html(read_books), "goodreads-read")
-        feeds.ok("goodreads-read")
-    except Exception as e:
-        feeds.failed("goodreads-read", e)
-        print(f"  ⚠  Goodreads read shelf fetch failed: {e} — keeping existing content")
-
-    # ── Letterboxd ──
-    if "YOUR_USERNAME" in LETTERBOXD_RSS:
-        print("⚠  Skipping Letterboxd — update sources.letterboxd in site.toml first.")
-        feeds.skipped("letterboxd", "sources.letterboxd not configured")
-    else:
-        print("Fetching Letterboxd RSS…")
-        try:
-            films = fetch_letterboxd(LETTERBOXD_RSS, LETTERBOXD_LIMIT)
-            print(f"  Found {len(films)} recent film(s).")
-            print("Enriching films via TMDB…")
-            films = enrich_films_with_tmdb(films, TMDB_TOKEN)
-            src = inject(src, LETTERBOXD_PATTERN, build_film_html(films), "letterboxd")
-            feeds.ok("letterboxd")
-        except Exception as e:
-            feeds.failed("letterboxd", e)
-            print(f"  ⚠  Letterboxd fetch failed: {e} — keeping existing content")
-
-    # ── Instapaper ──
+    # ── Sources ── each falls back to its last-good value on failure or skip.
+    # Gravatar without a key lacks links and email, so last-good beats a fresh fetch.
     if INSTAPAPER_CONSUMER_KEY == "YOUR_CONSUMER_KEY":
-        print("⚠  Skipping Instapaper — set INSTAPAPER_CONSUMER_KEY env var first.")
-        feeds.skipped("instapaper", "INSTAPAPER_CONSUMER_KEY not set")
+        instapaper_skip = "INSTAPAPER_CONSUMER_KEY not set"
     elif tokens is None:
-        print("⚠  Skipping Instapaper — run 'python build.py auth' first.")
-        feeds.skipped("instapaper", "no OAuth tokens")
+        instapaper_skip = "no OAuth tokens"
     else:
-        print("Fetching Instapaper starred articles…")
-        try:
-            articles = fetch_instapaper_starred(tokens)
-            print(f"  Found {len(articles)} starred article(s).")
-            src = inject(src, INSTAPAPER_PATTERN, build_article_html(articles), "instapaper")
-            feeds.ok("instapaper")
-        except Exception as e:
-            feeds.failed("instapaper", e)
-            print(f"  ⚠  Instapaper fetch failed: {e} — keeping existing content")
+        instapaper_skip = ""
+    plan = [
+        ("gravatar", "GRAVATAR_API_KEY not set" if not GRAVATAR_API_KEY else "",
+         lambda: slim_gravatar(fetch_gravatar(GRAVATAR_USERNAME, GRAVATAR_API_KEY))),
+        ("goodreads-currently-reading", "",
+         lambda: fetch_goodreads_currently_reading(GOODREADS_USER_ID)),
+        ("goodreads-read", "",
+         lambda: fetch_goodreads_read(GOODREADS_USER_ID, GOODREADS_READ_LIMIT)),
+        ("letterboxd", "sources.letterboxd not configured" if "YOUR_USERNAME" in LETTERBOXD_RSS else "",
+         lambda: fetch_letterboxd(LETTERBOXD_RSS, LETTERBOXD_LIMIT)),
+        ("instapaper", instapaper_skip,
+         lambda: fetch_instapaper_starred(tokens)),
+        ("lastfm", "LASTFM_API_KEY not set" if not LASTFM_API_KEY else "",
+         lambda: fetch_lastfm_top_tracks(LASTFM_USERNAME, LASTFM_API_KEY, LASTFM_LIMIT)),
+    ]
+    data = {}
+    for name, skip_reason, fetch in plan:
+        print(f"Fetching {name}…")
+        data[name] = resolve_source(name, None if skip_reason else fetch, last_good, feeds,
+                                    skip_reason=skip_reason)
+        if isinstance(data[name], list):
+            print(f"  {len(data[name])} item(s)")
 
-    # ── Last.fm ──
-    if not LASTFM_API_KEY:
-        print("⚠  Skipping Last.fm — set LASTFM_API_KEY env var first.")
-        feeds.skipped("lastfm", "LASTFM_API_KEY not set")
-    else:
-        print("Fetching Last.fm top tracks…")
-        try:
-            tracks = fetch_lastfm_top_tracks(LASTFM_USERNAME, LASTFM_API_KEY, LASTFM_LIMIT)
-            print(f"  Found {len(tracks)} top track(s).")
-            print("Enriching tracks via Last.fm…")
-            tracks = enrich_tracks_with_lastfm(tracks, LASTFM_API_KEY)
-            src = inject(src, MUSIC_PATTERN, build_music_html(tracks), "music")
-            feeds.ok("lastfm")
-        except Exception as e:
-            feeds.failed("lastfm", e)
-            print(f"  ⚠  Last.fm fetch failed: {e} — keeping existing content")
+    # ── Enrichment ── reuse last-good details first, then look up only what is missing.
+    if isinstance(data["letterboxd"], list):
+        reuse_enrichment(data["letterboxd"], last_good.get("letterboxd"), "url", TMDB_FIELDS)
+        print("Enriching films via TMDB…")
+        enrich_films_with_tmdb(data["letterboxd"], TMDB_TOKEN, feeds)
+    if isinstance(data["goodreads-read"], list):
+        reuse_enrichment(data["goodreads-read"], last_good.get("goodreads-read"), "book_id", ("description",))
+        print("Enriching books via Open Library…")
+        enrich_goodreads_books(data["goodreads-read"], feeds)
+    if isinstance(data["lastfm"], list):
+        reuse_enrichment(data["lastfm"], last_good.get("lastfm"), "url", ("album", "bio"))
+        print("Enriching tracks via Last.fm…")
+        enrich_tracks_with_lastfm(data["lastfm"], LASTFM_API_KEY)
 
-    # ── Inline CSS ──
-    if os.path.exists(STYLE_PATH):
-        print("Inlining style.css…")
-        with open(STYLE_PATH, "r", encoding="utf-8") as f:
-            css = f.read()
-        style_html = f"  <style>\n{css}  </style>"
-        src = inject(src, STYLE_PATTERN, style_html, "style")
+    # ── Hard stop ── never deploy an empty panel; the previous deployment stays live.
+    missing = [n for n in SOURCES if data[n] is None]
+    if missing:
+        feeds.write(FEED_STATUS_PATH)
+        print(f"✗ No fresh or last-good data for: {', '.join(missing)} — not building {SITE_DIR}")
+        sys.exit(1)
 
-    # ── Last build timestamp + countdown ──
+    # ── Render ──
     now = datetime.now(timezone.utc)
-    next_build = _next_build_utc(now)
-    next_iso = next_build.strftime("%Y-%m-%dT%H:%M:%SZ")
-    built_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    updated_str = now.strftime("%-d %b %Y at %H:%M UTC")
-    updated_html = (
-        f'            <p class="colophon-timestamp">'
-        f'<span class="pulse-dot" aria-hidden="true"></span>'
-        f' Last build: <span class="colophon-buildtime" data-built="{built_iso}">{updated_str}</span>'
-        f'<span class="next-update" data-next="{next_iso}"></span>'
-        f'</p>'
-    )
-    src = inject(src, UPDATED_PATTERN, updated_html, "updated")
-    print(f"  Timestamp: {updated_str} · next build: {next_iso}")
+    with open(TEMPLATE_PATH, "r", encoding="utf-8") as f:
+        page = render_page(f.read(), data, now)
 
-    # ── Sitemap ──
-    update_sitemap(SITEMAP_PATH, now)
-
-    # ── Write ──
-    try:
-        with open(INDEX_PATH, "r", encoding="utf-8") as f:
-            old_src = f.read()
-    except FileNotFoundError:
-        old_src = ""
-
-    if _content_changed(old_src, src):
-        with open(INDEX_PATH, "w", encoding="utf-8") as f:
-            f.write(src)
-        print(f"Updated {INDEX_PATH} ✓")
-    else:
-        print(f"No feed content changed — skipping {INDEX_PATH} write (timestamp preserved).")
+    # ── Assemble _site/ ──
+    if os.path.exists(SITE_DIR):
+        shutil.rmtree(SITE_DIR)
+    shutil.copytree(STATIC_DIR, SITE_DIR)
+    with open(os.path.join(SITE_DIR, "index.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+    update_sitemap(os.path.join(SITE_DIR, "sitemap.xml"), now)
+    write_feeds(os.path.join(SITE_DIR, "feeds.json"), {n: data[n] for n in SOURCES})
+    print("Generating OG image…")
+    if not generate_og_image(data["gravatar"], os.path.join(SITE_DIR, "og-image.png")):
+        print("  Using the fallback og-image.png from static/")
+    print(f"Wrote {SITE_DIR} ✓")
 
     # ── Feed status (for the CI feed-alerts job) ──
     feeds.write(FEED_STATUS_PATH)

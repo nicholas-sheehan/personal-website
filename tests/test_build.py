@@ -7,51 +7,6 @@ import unittest
 # build.py lives one directory up from tests/
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import re as _re
-
-from build import _og_fingerprint, _og_inputs_changed  # noqa: E402
-from build import _strip_updated_block, _content_changed  # noqa: E402
-
-
-class TestOgImageSkip(unittest.TestCase):
-    def test_first_run_always_regenerates(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            self.assertTrue(_og_inputs_changed("Nick", "Dev", "https://example.com", hash_path))
-
-    def test_same_inputs_no_regen(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            fp = _og_fingerprint("Nick", "Dev", "https://example.com")
-            with open(hash_path, "w") as f:
-                f.write(fp)
-            self.assertFalse(_og_inputs_changed("Nick", "Dev", "https://example.com", hash_path))
-
-    def test_changed_name_triggers_regen(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            fp = _og_fingerprint("Nick", "Dev", "https://example.com")
-            with open(hash_path, "w") as f:
-                f.write(fp)
-            self.assertTrue(_og_inputs_changed("Nicholas", "Dev", "https://example.com", hash_path))
-
-
-class TestBotCommitSkip(unittest.TestCase):
-    def test_timestamp_only_change_not_detected(self):
-        old = "<!-- updated:start -->\nOld timestamp\n<!-- updated:end -->\n<p>Content</p>"
-        new = "<!-- updated:start -->\nNew timestamp\n<!-- updated:end -->\n<p>Content</p>"
-        self.assertFalse(_content_changed(old, new))
-
-    def test_content_change_detected(self):
-        old = "<!-- updated:start -->\nOld\n<!-- updated:end -->\n<p>Old content</p>"
-        new = "<!-- updated:start -->\nNew\n<!-- updated:end -->\n<p>New content</p>"
-        self.assertTrue(_content_changed(old, new))
-
-    def test_no_updated_block_compares_full(self):
-        old = "<p>Content</p>"
-        new = "<p>Different</p>"
-        self.assertTrue(_content_changed(old, new))
-
 
 class TestTmdbHeaderAuth(unittest.TestCase):
     def test_bearer_token_not_in_query_params(self):
@@ -492,6 +447,89 @@ class TestWriteFeeds(unittest.TestCase):
         self.assertEqual(data["schema"], 1)
         self.assertIn("generated_at", data)
         self.assertEqual(data["sources"], {"letterboxd": [{"title": "F"}]})
+
+
+class TestInject(unittest.TestCase):
+    def test_missing_marker_raises(self):
+        from build import inject, _make_pattern
+        with self.assertRaises(RuntimeError):
+            inject("<p>no markers</p>", _make_pattern("music"), "x", "music")
+
+    def test_backslashes_in_content_are_literal(self):
+        """CSS escapes like content: "\\2022" must not be read as regex group references."""
+        from build import inject, _make_pattern
+        src = "<!-- style:start -->\n<!-- build -->\n<!-- style:end -->"
+        out = inject(src, _make_pattern("style"), 'a::before { content: "\\2022"; }', "style")
+        self.assertIn('content: "\\2022"', out)
+
+
+class TestBuildSmoke(unittest.TestCase):
+    """cmd_build() end to end with every network call failing."""
+
+    def _run(self, last_good):
+        import json
+        import build
+        from unittest import mock
+
+        def boom(*a, **k):
+            raise RuntimeError("network disabled in tests")
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        site = os.path.join(self.tmp.name, "_site")
+        status = os.path.join(self.tmp.name, "feed-status.json")
+        patches = [
+            mock.patch.object(build, "SITE_DIR", site),
+            mock.patch.object(build, "FEED_STATUS_PATH", status),
+            mock.patch.object(build, "load_last_good", return_value=last_good),
+            mock.patch.object(build, "generate_og_image", return_value=False),
+            mock.patch.object(build, "load_tokens",
+                              return_value={"oauth_token": "tok1", "oauth_token_secret": "sec1"}),
+            mock.patch.object(build, "GRAVATAR_API_KEY", "gkey"),
+            mock.patch.object(build, "LASTFM_API_KEY", "lkey"),
+            mock.patch.object(build, "INSTAPAPER_CONSUMER_KEY", "ikey"),
+            mock.patch.object(build, "TMDB_TOKEN", "tkey"),
+        ]
+        for name in ("fetch_gravatar", "fetch_goodreads_currently_reading", "fetch_goodreads_read",
+                     "fetch_letterboxd", "fetch_instapaper_starred", "fetch_lastfm_top_tracks",
+                     "fetch_tmdb_data", "fetch_openlibrary_description",
+                     "fetch_lastfm_track_info", "fetch_lastfm_artist_info"):
+            patches.append(mock.patch.object(build, name, side_effect=boom))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.site, self.status_path = site, status
+        build.cmd_build()
+
+    def _fixture_sources(self):
+        import json
+        with open(FEEDS_FIXTURE, encoding="utf-8") as f:
+            return json.load(f)["sources"]
+
+    def test_renders_from_last_good_when_every_fetch_fails(self):
+        import json
+        sources = self._fixture_sources()
+        self._run(self._fixture_sources())
+        with open(os.path.join(self.site, "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("Fixture Read Book", page)
+        self.assertIn("Fixture Film", page)
+        self.assertNotIn("<!-- build -->", page)
+        with open(os.path.join(self.site, "feeds.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["sources"], sources)
+        for name in ("404.html", "_headers", "og-image.png", "sitemap.xml"):
+            self.assertTrue(os.path.exists(os.path.join(self.site, name)), name)
+        with open(self.status_path, encoding="utf-8") as f:
+            status = json.load(f)["sources"]
+        for name in SOURCE_NAMES:
+            self.assertEqual(status[name]["status"], "failed", name)
+
+    def test_exits_when_a_source_has_no_data(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._run({})
+        self.assertEqual(cm.exception.code, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.site, "index.html")))
+        self.assertTrue(os.path.exists(self.status_path))
 
 
 if __name__ == "__main__":
