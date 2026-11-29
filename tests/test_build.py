@@ -235,5 +235,14 @@ class TestFeedStatus(unittest.TestCase):
         self.assertIn("generated_at", data)
 
 
+class TestStarMarkup(unittest.TestCase):
+    def test_star_spans_have_img_role(self):
+        from build import build_book_html, build_film_html
+        book = {"title": "B", "author": "A", "rating": 4}
+        film = {"title": "F", "year": "2020", "rating": 3.5}
+        self.assertIn('role="img" aria-label="Rated', build_book_html([book]))
+        self.assertIn('role="img" aria-label="Rated', build_film_html([film]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -393,7 +393,7 @@ def build_book_html(books: list[dict]) -> str:
             data += f' data-url="{html.escape(book["url"], quote=True)}"'
 
         if rating:
-            aria = f' aria-label="Rated {rating} out of 5"'
+            aria = f' role="img" aria-label="Rated {rating} out of 5"'
             stars_html = f'\n                  <span class="row-meta book-stars"{aria}>{"★" * rating}</span>'
         else:
             stars_html = ""
@@ -596,7 +596,7 @@ def build_film_html(films: list[dict]) -> str:
             data += f' data-watched="{html.escape(film["watched"], quote=True)}"'
 
         if stars:
-            aria = f' aria-label="Rated {film["rating"]} out of 5"'
+            aria = f' role="img" aria-label="Rated {film["rating"]} out of 5"'
             stars_html = f'\n                  <span class="row-meta film-stars"{aria}>{stars}</span>'
         else:
             stars_html = ""
