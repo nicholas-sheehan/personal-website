@@ -503,15 +503,16 @@ updates:
 ### Task 8: Verify and ship PR B
 
 - [x] **Step 1: Local.** The live `feeds.json` does not exist yet, so point at the fixture: `LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py`, then `python3 -m unittest tests.test_build && npm test && npm run lint:html && npm run lint:css`. All exit 0. Open `_site/index.html` in the built-in browser and confirm the layout matches production apart from the missing countdown.
-- [ ] **Step 2:** With the owner's approval, push and open a PR `feat/restructure` → `main`. This is the first run of the new workflow; CI has real secrets, so every source fetches fresh.
-- [ ] **Step 3: Preview checks** on `https://pr-<N>.nicsheehan.pages.dev`:
+- [x] **Step 2:** With the owner's approval, push and open a PR `feat/restructure` → `main`. This is the first run of the new workflow; CI has real secrets, so every source fetches fresh.
+- [x] **Step 3: Preview checks** on `https://pr-<N>.nicsheehan.pages.dev`:
   - Page renders with all four panels and both status strips; the now-playing strip appears (proves Worker CORS for previews).
   - `curl -sI <preview>/ | grep -i "content-security-policy\|strict-transport\|x-frame-options"` shows all three, with `X-Frame-Options: DENY`.
   - `curl -s -o /dev/null -w "%{http_code}" <preview>/nope` prints `404`.
   - `curl -s <preview>/feeds.json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['schema'], sorted(d['sources']))"` prints `1` and the six source names.
   - `curl -s <preview>/feeds.json | grep -c contact_info` prints `0`.
   - Browser console shows no CSP violations.
-- [ ] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`.
+- [ ] **Step 3b: (owner) Turn off Cloudflare Pages Git deployments before merging.** The Pages project `nicsheehan` also has Cloudflare's own Git integration (the "Cloudflare Pages" check from the `cloudflare-workers-and-pages` app). That integration deploys the repo root, not `_site/`: after this PR, every merge to `main` would publish a site with no homepage until the wrangler deploy lands. A docs-only merge (skipped by `paths-ignore`) would leave production broken until the next daily build, and D8 would not hold. In the dashboard, go to project `nicsheehan` → Settings → Builds / Branch control: set automatic production deployments to off and preview deployments to "None". Verify: the next commit pushed to the PR branch gets no "Cloudflare Pages" check (`gh api repos/nicholas-sheehan/personal-website/commits/<sha>/check-runs --jq '.check_runs[].name'`). **Merge is blocked until this passes.**
+- [ ] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`, that `curl -s -o /dev/null -w "%{http_code}" https://www.nicsheehan.com/build.py` prints `404` (the repo root is not served), and that the merge commit has no "Cloudflare Pages" check.
 - [ ] **Step 5:** Trigger "Run workflow" on `main` once more and confirm in the log that the build loaded last-good data from `feeds.json` without a warning and that `feed-alerts` ran.
 
 ---
@@ -559,7 +560,7 @@ Never written in any doc: test counts, action version numbers, line numbers, or 
 - [ ] **Step 1:** `mkdir docs/plans/archive && git mv docs/plans/2026-0*.md docs/plans/archive/`. This plan and `2026-11-29-feed-failure-alerts.md` move too once PR C is otherwise complete.
 - [ ] **Step 2:** Create `docs/changelog.md` by condensing `docs/roadmap.md` (iterations 1–14, batches A–D, Goodreads fix, feed alerts, this restructure).
 - [ ] **Step 3:** Rewrite `docs/roadmap.md`. Open items: boot-sequence skip on repeat visits (front end); self-hosting JetBrains Mono (removes two CSP origins); the variable-font experiment if the stash was kept. Decided against (add): Iteration 15 Data Explorer (dropped 2026-11-29); Worker KV caching (in-memory cache used); committing build output; a long-lived `staging` branch. Keep the three existing "decided against" entries.
-- [ ] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
+- [ ] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. `docs/architecture.md` states that the Pages project's Git auto-deployments are disabled and that wrangler from CI is the only deploy path. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
 - [ ] **Step 5:** Rewrite `README.md`. Secrets table lists exactly the secrets referenced in the workflows. "When does the site update" says daily, early morning Melbourne time, start time not guaranteed.
 - [ ] **Step 6: Verify:** `grep -rn "staging\|BOT_DEPLOY_KEY\|BOT_GPG_KEY\|TMDB_API_KEY\|html5validator\|skip ci\|Twitter\|\[worker\]\|og-image-hash" README.md docs/*.md CLAUDE.md` returns matches only in `docs/changelog.md` and `docs/roadmap.md`. `wc -l` shows every file within its cap. Every `docs/plans/…` path mentioned in a doc exists.
 - [ ] **Step 7:** Commit: `docs: one home per fact; changelog split from roadmap; plans archived`.
