@@ -41,6 +41,7 @@ flowchart TD
     subgraph monitoring["Monitoring"]
         UR[UptimeRobot\nevery 5 min]
         CFN[Cloudflare Notifications\nDDoS · platform status]
+        FA[Feed alerts job\nGitHub issue per failing source]
     end
 
     sources --> GA
@@ -52,6 +53,7 @@ flowchart TD
     CW -->|"user.getRecentTracks"| LF
     UR -->|"HTTP check"| PROD
     UR -->|"HTTP check"| CW
+    GA -->|"feed-status.json"| FA
 ```
 
 ## Key decisions
@@ -61,7 +63,7 @@ flowchart TD
 - **Cloudflare Worker (now-playing)** — a small Cloudflare Worker at `now-playing.b-tonic.workers.dev` proxies Last.fm `user.getRecentTracks` at runtime. The browser polls it every 30 seconds to show a live "currently playing" strip. Auto-deployed by CI on push to `main` (`wrangler deploy` in the deploy job); `LASTFM_API_KEY` is stored as a Cloudflare secret, not a GitHub Secret. CORS allows `www.nicsheehan.com` and `staging.nicsheehan.pages.dev`.
 - **Inline CSS** — `style.css` is inlined into `index.html` at build time, eliminating a render-blocking request.
 - **Minimal JS** — no framework. Inline scripts only: boot sequence, item detail modal, countdown timer, Snake easter egg, now-playing fetch.
-- **Graceful degradation** — all external fetches are wrapped in try/except. If a source fails, existing content is preserved and the build continues.
+- **Graceful degradation** — all external fetches are wrapped in try/except. If a source fails, existing content is preserved and the build continues. Each source's outcome (`ok` / `failed` / `skipped`) is written to `feed-status.json` (gitignored) so failures are still surfaced — see Feed alerts below.
 
 ## Monitoring & alerts
 
@@ -69,6 +71,7 @@ flowchart TD
 |------|----------------|-----|
 | **UptimeRobot** (free tier) | `https://www.nicsheehan.com` + `https://now-playing.b-tonic.workers.dev` | HTTP check every 5 minutes. Alerts on downtime. No Cloudflare IP allowlisting needed — UptimeRobot IPs are not blocked by Bot Fight Mode. |
 | **Cloudflare Notifications** | HTTP DDoS Attack Alert · Cloudflare Status Incident Alert | Free-tier alerts configured in Cloudflare dashboard. Security Events Alert requires Pro plan. |
+| **Feed alerts** (`feed-alerts` job in `build.yml`) | Every build-time data source (Gravatar, both Goodreads shelves, Letterboxd, Instapaper, Last.fm) | Reads `feed-status.json` from the build job. One GitHub issue per failing source (label `feed-failure`, title `Feed failing: <source>`): opened on first failure, body updated on repeat failures, commented + closed on recovery. Skipped (unconfigured) sources are ignored. Error text is secret-redacted by `build.py`. Runs on `main` and manual dispatches. Logic in `.github/scripts/feed-alerts.js`. |
 | **Cloudflare Bot Fight Mode** | All requests to `www.nicsheehan.com` | Enabled in Cloudflare Security settings (free tier). Filters known bot traffic at the edge before it reaches Pages. |
 
 ## Content Security Policy

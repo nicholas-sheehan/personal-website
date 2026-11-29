@@ -181,5 +181,59 @@ class TestOpenLibraryParsers(unittest.TestCase):
         self.assertTrue(text.endswith("…"))
 
 
+class TestFeedStatus(unittest.TestCase):
+    """Per-source outcomes written to feed-status.json for the CI alert job."""
+
+    def _status(self, secrets=()):
+        from build import FeedStatus
+        return FeedStatus(secrets=secrets)
+
+    def test_records_each_outcome(self):
+        s = self._status()
+        s.ok("letterboxd")
+        s.failed("goodreads-read", ValueError("HTTP 404"))
+        s.skipped("lastfm", "LASTFM_API_KEY not set")
+        d = s.to_dict()["sources"]
+        self.assertEqual(d["letterboxd"], {"status": "ok"})
+        self.assertEqual(d["goodreads-read"], {"status": "failed", "error": "ValueError: HTTP 404"})
+        self.assertEqual(d["lastfm"], {"status": "skipped", "reason": "LASTFM_API_KEY not set"})
+
+    def test_failed_names(self):
+        s = self._status()
+        s.ok("a")
+        s.failed("b", RuntimeError("x"))
+        self.assertEqual(s.failed_sources(), ["b"])
+
+    def test_secrets_redacted_from_errors(self):
+        s = self._status(secrets=["sk_live_abc123", ""])
+        s.failed("lastfm", RuntimeError("GET /?api_key=sk_live_abc123 failed"))
+        err = s.to_dict()["sources"]["lastfm"]["error"]
+        self.assertNotIn("sk_live_abc123", err)
+        self.assertIn("api_key=***", err)
+
+    def test_short_secrets_not_used_for_redaction(self):
+        """A 1–3 char 'secret' would shred every message — ignore it."""
+        s = self._status(secrets=["a"])
+        s.failed("x", RuntimeError("a bad thing"))
+        self.assertEqual(s.to_dict()["sources"]["x"]["error"], "RuntimeError: a bad thing")
+
+    def test_error_truncated(self):
+        s = self._status()
+        s.failed("x", RuntimeError("e" * 2000))
+        self.assertLessEqual(len(s.to_dict()["sources"]["x"]["error"]), 500)
+
+    def test_write_json(self):
+        import json
+        s = self._status()
+        s.ok("gravatar")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "feed-status.json")
+            s.write(path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        self.assertEqual(data["sources"]["gravatar"]["status"], "ok")
+        self.assertIn("generated_at", data)
+
+
 if __name__ == "__main__":
     unittest.main()

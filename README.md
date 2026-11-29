@@ -62,6 +62,15 @@ python3 build.py
 
 Goodreads (public profile page + shelf widget), Open Library and Letterboxd (RSS) work without any credentials.
 
+Each build writes `feed-status.json` (gitignored) recording whether every source succeeded, failed or was skipped. On `main`, CI turns failures into GitHub issues labelled `feed-failure`.
+
+### Tests
+
+```bash
+python3 -m unittest tests.test_build
+node --test tests/feed-alerts.test.js
+```
+
 ## Worker deployment
 
 The now-playing strip is powered by a Cloudflare Worker. It auto-deploys via CI on every push to `main`. For first-time setup or manual redeploy:

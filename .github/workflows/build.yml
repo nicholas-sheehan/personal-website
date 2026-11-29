@@ -23,6 +23,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      feed_status: ${{ steps.feed_status.outputs.json }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -47,6 +49,11 @@ jobs:
           INSTAPAPER_OAUTH_TOKEN: ${{ secrets.INSTAPAPER_OAUTH_TOKEN }}
           INSTAPAPER_OAUTH_TOKEN_SECRET: ${{ secrets.INSTAPAPER_OAUTH_TOKEN_SECRET }}
         run: python build.py
+
+      - name: Export feed status
+        id: feed_status
+        # Compact JSON (one line) so it fits a step output; read by the feed-alerts job
+        run: echo "json=$(python -c 'import json; print(json.dumps(json.load(open("feed-status.json"))))')" >> "$GITHUB_OUTPUT"
 
       - name: Import bot GPG key
         env:
@@ -141,3 +148,29 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
           command: deploy
+
+  # Opens / updates / closes one GitHub issue per failing data source.
+  # build.py keeps serving the last good content when a source fails, so without
+  # this a dead feed only shows up as a log warning (Goodreads went stale for a
+  # month in Oct–Nov 2026). Runs on main, plus manual runs (workflow_dispatch) so
+  # it can be exercised from staging; automatic staging runs would duplicate issues.
+  feed-alerts:
+    needs: build
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Sync feed failure issues
+        uses: actions/github-script@v9.0.0
+        env:
+          FEED_STATUS: ${{ needs.build.outputs.feed_status }}
+        with:
+          script: |
+            const feedAlerts = require('./.github/scripts/feed-alerts.js');
+            await feedAlerts({ github, context, core }, JSON.parse(process.env.FEED_STATUS));
