@@ -1,20 +1,19 @@
 name: Build & Deploy
 
 on:
-  # Run daily at 9am AEDT / 8am AEST (10pm UTC)
   schedule:
-    - cron: "0 22 * * *"
-  # Run on push to main or staging (skip for doc-only changes)
+    # 19:17 UTC = 6:17am AEDT / 5:17am AEST. Off the hour on purpose; GitHub's scheduler
+    # is best-effort and can still start hours late.
+    - cron: "17 19 * * *"
   push:
-    branches: [main, staging]
-    paths-ignore:
-      - 'docs/**'
-      - 'README.md'
-  # Allow manual trigger from the Actions tab
+    branches: [main]
+    paths-ignore: ['docs/**', '*.md']
+  # No path filter here: the ruleset requires this job on every PR.
+  pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -26,19 +25,29 @@ jobs:
     outputs:
       feed_status: ${{ steps.feed_status.outputs.json }}
     steps:
-      - uses: actions/checkout@v6.0.2
-        with:
-          ssh-key: ${{ secrets.BOT_DEPLOY_KEY }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v6.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: 'pip'
+          cache: pip
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          npm ci
 
-      - name: Run build script
+      - name: Unit tests
+        run: |
+          python -m unittest tests.test_build
+          npm test
+
+      - name: Build site
         env:
           GRAVATAR_API_KEY: ${{ secrets.GRAVATAR_API_KEY }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
@@ -51,109 +60,50 @@ jobs:
 
       - name: Export feed status
         id: feed_status
-        # Compact JSON (one line) so it fits a step output; read by the feed-alerts job
+        if: always() && hashFiles('feed-status.json') != ''
         run: echo "json=$(python -c 'import json; print(json.dumps(json.load(open("feed-status.json"))))')" >> "$GITHUB_OUTPUT"
 
-      - name: Import bot GPG key
-        env:
-          BOT_GPG_KEY: ${{ secrets.BOT_GPG_KEY }}
-        run: echo "$BOT_GPG_KEY" | gpg --batch --import
-
-      - name: Configure git signing
+      - name: Lint HTML and CSS
         run: |
-          GPG_KEY_ID=$(gpg --list-secret-keys --keyid-format LONG \
-            "github-actions[bot]@users.noreply.github.com" \
-            | grep '^sec' | awk '{print $2}' | cut -d'/' -f2)
-          [ -n "$GPG_KEY_ID" ] || { echo "ERROR: GPG key ID not found"; exit 1; }
-          git config user.signingkey "$GPG_KEY_ID"
-          git config gpg.program gpg
-          git config commit.gpgsign true
+          npm run lint:html
+          npm run lint:css
 
-      - name: Commit updated index.html
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add index.html og-image.png .og-image-hash
-          git diff --cached --quiet || git commit -m "Update feeds [skip ci]"
-          git push
-
-      - name: Assemble site files
-        run: |
-          mkdir _site
-          cp index.html og-image.png sitemap.xml favicon.png favicon-192.png favicon.ico robots.txt style.css .stylelintrc.json requirements-ci.txt _site/
-
-      - name: Upload site artifact
-        uses: actions/upload-artifact@v7.0.0
-        with:
-          name: site-${{ github.run_id }}
-          path: _site/
-          include-hidden-files: true
-          retention-days: 1
-
-  deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download site artifact
-        uses: actions/download-artifact@v8.0.1
-        with:
-          name: site-${{ github.run_id }}
-          path: _site/
-
-      - name: Cache pip (CI tools)
-        uses: actions/cache@v5.0.4
-        with:
-          path: ~/.cache/pip
-          key: pip-${{ hashFiles('_site/requirements-ci.txt') }}
-
-      - name: Install html5validator
-        run: pip install -r _site/requirements-ci.txt
-
-      - name: Cache npm (Stylelint)
-        uses: actions/cache@v5.0.4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-stylelint-v16
-
-      - name: Install Stylelint
-        run: npm install --no-save stylelint@^16
-
-      - name: Validate HTML
-        # --ignore-re filters vnu's false positives on modern CSS in inline <style> blocks:
-        # inset, backdrop-filter, and dvh are valid but unknown to the outdated vnu CSS checker.
-        # Removing --also-check-css only skips external .css files; inline styles are always checked.
-        run: html5validator --root _site/ --log INFO --ignore-re "CSS:"
-
-      - name: Lint CSS
-        run: ./node_modules/.bin/stylelint --config _site/.stylelintrc.json _site/style.css
-
+      # Production from main; a preview per same-repo PR. Never from forks, Dependabot
+      # (no secrets), or a manual run on another branch.
       - name: Deploy to Cloudflare Pages
-        uses: cloudflare/wrangler-action@v3
+        id: deploy
+        if: >-
+          github.ref == 'refs/heads/main' ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.actor != 'dependabot[bot]')
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy _site --project-name=nicsheehan --branch=${{ github.ref_name }}
+          command: pages deploy _site --project-name=nicsheehan --branch=${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || 'main' }}
 
-  # Opens / updates / closes one GitHub issue per failing data source.
-  # build.py keeps serving the last good content when a source fails, so without
-  # this a dead feed only shows up as a log warning (Goodreads went stale for a
-  # month in Oct–Nov 2026). Runs on main, plus manual runs (workflow_dispatch) so
-  # it can be exercised from staging; automatic staging runs would duplicate issues.
+      - name: Preview URL
+        if: github.event_name == 'pull_request' && steps.deploy.outcome == 'success'
+        run: |
+          echo "Preview: https://pr-${{ github.event.number }}.nicsheehan.pages.dev" >> "$GITHUB_STEP_SUMMARY"
+
+  # One GitHub issue per failing source: opened, updated, closed on recovery.
+  # always(): a build that stops because a source has no data must still raise its alert.
   feed-alerts:
     needs: build
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.build.outputs.feed_status != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/scripts
 
       - name: Sync feed failure issues
-        uses: actions/github-script@v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           FEED_STATUS: ${{ needs.build.outputs.feed_status }}
         with:

@@ -19,7 +19,7 @@ flowchart TD
     subgraph repo["GitHub — nicholas-sheehan/personal-website"]
         CFG[site.toml · style.css · index.html]
         GA[GitHub Actions\nScheduled daily · on push to main/staging]
-        OUT[index.html · og-image.png · sitemap.xml\ncommitted back to repo]
+        OUT[_site/: index.html · og-image.png · sitemap.xml · feeds.json\ndeployed, never committed]
     end
 
     subgraph hosting["Cloudflare Pages"]

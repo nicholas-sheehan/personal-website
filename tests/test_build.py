@@ -7,51 +7,6 @@ import unittest
 # build.py lives one directory up from tests/
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import re as _re
-
-from build import _og_fingerprint, _og_inputs_changed  # noqa: E402
-from build import _strip_updated_block, _content_changed  # noqa: E402
-
-
-class TestOgImageSkip(unittest.TestCase):
-    def test_first_run_always_regenerates(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            self.assertTrue(_og_inputs_changed("Nick", "Dev", "https://example.com", hash_path))
-
-    def test_same_inputs_no_regen(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            fp = _og_fingerprint("Nick", "Dev", "https://example.com")
-            with open(hash_path, "w") as f:
-                f.write(fp)
-            self.assertFalse(_og_inputs_changed("Nick", "Dev", "https://example.com", hash_path))
-
-    def test_changed_name_triggers_regen(self):
-        with tempfile.TemporaryDirectory() as d:
-            hash_path = os.path.join(d, ".og-image-hash")
-            fp = _og_fingerprint("Nick", "Dev", "https://example.com")
-            with open(hash_path, "w") as f:
-                f.write(fp)
-            self.assertTrue(_og_inputs_changed("Nicholas", "Dev", "https://example.com", hash_path))
-
-
-class TestBotCommitSkip(unittest.TestCase):
-    def test_timestamp_only_change_not_detected(self):
-        old = "<!-- updated:start -->\nOld timestamp\n<!-- updated:end -->\n<p>Content</p>"
-        new = "<!-- updated:start -->\nNew timestamp\n<!-- updated:end -->\n<p>Content</p>"
-        self.assertFalse(_content_changed(old, new))
-
-    def test_content_change_detected(self):
-        old = "<!-- updated:start -->\nOld\n<!-- updated:end -->\n<p>Old content</p>"
-        new = "<!-- updated:start -->\nNew\n<!-- updated:end -->\n<p>New content</p>"
-        self.assertTrue(_content_changed(old, new))
-
-    def test_no_updated_block_compares_full(self):
-        old = "<p>Content</p>"
-        new = "<p>Different</p>"
-        self.assertTrue(_content_changed(old, new))
-
 
 class TestTmdbHeaderAuth(unittest.TestCase):
     def test_bearer_token_not_in_query_params(self):
@@ -255,6 +210,351 @@ class TestStarMarkup(unittest.TestCase):
         film = {"title": "F", "year": "2020", "rating": 3.5}
         self.assertIn('role="img" aria-label="Rated', build_book_html([book]))
         self.assertIn('role="img" aria-label="Rated', build_film_html([film]))
+
+
+class TestTemplate(unittest.TestCase):
+    def setUp(self):
+        import build
+        self.build = build
+        with open(build.TEMPLATE_PATH, encoding="utf-8") as f:
+            self.template = f.read()
+
+    def test_every_marker_appears_exactly_once(self):
+        for tag in self.build.MARKERS:
+            self.assertEqual(self.template.count(f"<!-- {tag}:start -->"), 1, tag)
+            self.assertEqual(self.template.count(f"<!-- {tag}:end -->"), 1, tag)
+
+    def test_no_goodreads_hidden_block(self):
+        self.assertNotIn("<!-- goodreads:start -->", self.template)
+
+
+FEEDS_FIXTURE = os.path.join(FIXTURES, "feeds.json")
+SOURCE_NAMES = ["gravatar", "goodreads-currently-reading", "goodreads-read",
+                "letterboxd", "instapaper", "lastfm"]
+
+
+def _write_temp(d: str, name: str, text: str) -> str:
+    path = os.path.join(d, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+class TestLoadLastGood(unittest.TestCase):
+    """feeds.json from the live site; anything unexpected means 'no last-good data'."""
+
+    def test_reads_local_fixture(self):
+        from build import load_last_good
+        self.assertEqual(sorted(load_last_good(FEEDS_FIXTURE)), sorted(SOURCE_NAMES))
+
+    def test_html_body_returns_empty(self):
+        """Before the first new deploy, /feeds.json serves the homepage with 200."""
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            path = _write_temp(d, "feeds.json", "<!DOCTYPE html><html><body>home</body></html>")
+            self.assertEqual(load_last_good(path), {})
+
+    def test_wrong_schema_returns_empty(self):
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            path = _write_temp(d, "feeds.json", '{"schema": 99, "sources": {}}')
+            self.assertEqual(load_last_good(path), {})
+
+    def test_missing_file_returns_empty(self):
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(load_last_good(os.path.join(d, "nope.json")), {})
+
+
+class TestSlimGravatar(unittest.TestCase):
+    def test_only_whitelisted_fields(self):
+        import json
+        from build import slim_gravatar
+        profile = {
+            "display_name": "N", "job_title": "J", "company": "C", "location": "L",
+            "description": "D", "avatar_url": "https://0.gravatar.com/avatar/x",
+            "profile_url": "https://gravatar.com/n",
+            "links": [{"label": "GitHub", "url": "https://github.com/n", "id": 7}],
+            "verified_accounts": [{"url": "https://x.com/n", "service_type": "x"}],
+            "contact_info": {"email": "a@b.c", "cell_phone": "123"},
+            "payments": {"crypto_wallets": [{"address": "zzz"}]},
+            "user_id": 42,
+        }
+        out = slim_gravatar(profile)
+        self.assertEqual(set(out), {
+            "display_name", "job_title", "company", "location", "description",
+            "avatar_url", "profile_url", "links", "verified_accounts", "email",
+        })
+        self.assertEqual(out["email"], "a@b.c")
+        self.assertEqual(out["links"], [{"label": "GitHub", "url": "https://github.com/n"}])
+        self.assertEqual(out["verified_accounts"], [{"url": "https://x.com/n"}])
+        self.assertNotIn("123", json.dumps(out))
+
+    def test_missing_contact_info_gives_empty_email(self):
+        from build import slim_gravatar
+        self.assertEqual(slim_gravatar({"display_name": "N"})["email"], "")
+
+
+class TestResolveSource(unittest.TestCase):
+    def setUp(self):
+        from build import FeedStatus, resolve_source
+        self.feeds = FeedStatus()
+        self.resolve = resolve_source
+
+    def _status(self, name):
+        return self.feeds.sources[name]
+
+    def test_ok_returns_fresh(self):
+        got = self.resolve("letterboxd", lambda: [{"title": "new"}],
+                           {"letterboxd": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [{"title": "new"}])
+        self.assertEqual(self._status("letterboxd"), {"status": "ok"})
+
+    def test_exception_falls_back_and_records_failure(self):
+        def boom():
+            raise RuntimeError("HTTP 503")
+        got = self.resolve("instapaper", boom, {"instapaper": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [{"title": "old"}])
+        self.assertEqual(self._status("instapaper")["status"], "failed")
+        self.assertIn("HTTP 503", self._status("instapaper")["error"])
+
+    def test_skipped_uses_last_good(self):
+        got = self.resolve("lastfm", None, {"lastfm": [{"title": "old"}]}, self.feeds,
+                           skip_reason="LASTFM_API_KEY not set")
+        self.assertEqual(got, [{"title": "old"}])
+        self.assertEqual(self._status("lastfm"),
+                         {"status": "skipped", "reason": "LASTFM_API_KEY not set"})
+
+    def test_empty_suspicious_source_falls_back(self):
+        last = [{"title": str(i)} for i in range(5)]
+        got = self.resolve("letterboxd", lambda: [], {"letterboxd": last}, self.feeds)
+        self.assertEqual(got, last)
+        self.assertEqual(self._status("letterboxd")["status"], "failed")
+        self.assertIn("0 items", self._status("letterboxd")["error"])
+
+    def test_empty_currently_reading_is_ok(self):
+        """Finishing every book is normal, not a markup change."""
+        got = self.resolve("goodreads-currently-reading", lambda: [],
+                           {"goodreads-currently-reading": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [])
+        self.assertEqual(self._status("goodreads-currently-reading"), {"status": "ok"})
+
+    def test_no_last_good_returns_none(self):
+        def boom():
+            raise RuntimeError("down")
+        self.assertIsNone(self.resolve("letterboxd", boom, {}, self.feeds))
+        self.assertEqual(self._status("letterboxd")["status"], "failed")
+
+
+class TestReuseEnrichment(unittest.TestCase):
+    def test_copies_missing_fields_by_key(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1", "poster": ""}, {"url": "u2"}]
+        previous = [{"url": "u2", "poster": "p2", "director": "d2"},
+                    {"url": "u1", "poster": "p1"}]
+        reuse_enrichment(items, previous, "url", ("poster", "director"))
+        self.assertEqual(items[0]["poster"], "p1")
+        self.assertEqual(items[1], {"url": "u2", "poster": "p2", "director": "d2"})
+
+    def test_does_not_overwrite_fresh_values(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1", "poster": "fresh"}]
+        reuse_enrichment(items, [{"url": "u1", "poster": "stale"}], "url", ("poster",))
+        self.assertEqual(items[0]["poster"], "fresh")
+
+    def test_no_previous_is_noop(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1"}]
+        reuse_enrichment(items, None, "url", ("poster",))
+        self.assertEqual(items, [{"url": "u1"}])
+
+
+class TestEnrichmentStatus(unittest.TestCase):
+    def setUp(self):
+        from build import FeedStatus
+        self.feeds = FeedStatus()
+
+    def test_tmdb_all_lookups_fail_records_failure(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020"}, {"title": "B", "year": "2021"}]
+        with mock.patch.object(build, "fetch_tmdb_data", side_effect=RuntimeError("HTTP 401")):
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"]["status"], "failed")
+        self.assertIn("HTTP 401", self.feeds.sources["tmdb"]["error"])
+
+    def test_tmdb_one_success_is_ok(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020"}, {"title": "B", "year": "2021"}]
+        results = [RuntimeError("timeout"), {"poster": "p", "director": "d", "synopsis": "s"}]
+        with mock.patch.object(build, "fetch_tmdb_data", side_effect=results):
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"], {"status": "ok"})
+        self.assertEqual(films[1]["director"], "d")
+
+    def test_tmdb_skips_already_enriched_films(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020", "poster": "p", "director": "d", "synopsis": "s"}]
+        with mock.patch.object(build, "fetch_tmdb_data") as stub:
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(stub.call_count, 0)
+        self.assertNotIn("tmdb", self.feeds.sources)
+
+    def test_tmdb_no_token_skipped(self):
+        import build
+        build.enrich_films_with_tmdb([{"title": "A", "year": "2020"}], "", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"]["status"], "skipped")
+
+    def test_openlibrary_all_lookups_fail_records_failure(self):
+        import build
+        from unittest import mock
+        books = [{"title": "A", "author": "X", "description": ""}]
+        with mock.patch.object(build, "fetch_openlibrary_description",
+                               side_effect=RuntimeError("HTTP 500")):
+            build.enrich_goodreads_books(books, self.feeds)
+        self.assertEqual(self.feeds.sources["openlibrary"]["status"], "failed")
+
+    def test_openlibrary_skips_books_with_description(self):
+        import build
+        from unittest import mock
+        books = [{"title": "A", "author": "X", "description": "kept"}]
+        with mock.patch.object(build, "fetch_openlibrary_description") as stub:
+            build.enrich_goodreads_books(books, self.feeds)
+        self.assertEqual(stub.call_count, 0)
+        self.assertNotIn("openlibrary", self.feeds.sources)
+
+    def test_lastfm_skips_tracks_with_album_or_bio(self):
+        import build
+        from unittest import mock
+        tracks = [{"title": "T", "artist": "A", "album": "Al", "bio": ""}]
+        with mock.patch.object(build, "fetch_lastfm_track_info") as t, \
+                mock.patch.object(build, "fetch_lastfm_artist_info") as a:
+            build.enrich_tracks_with_lastfm(tracks, "key")
+        self.assertEqual(t.call_count + a.call_count, 0)
+
+
+class TestWriteFeeds(unittest.TestCase):
+    def test_schema_and_none_omitted(self):
+        import json
+        from build import write_feeds
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "feeds.json")
+            write_feeds(path, {"letterboxd": [{"title": "F"}], "lastfm": None})
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        self.assertEqual(data["schema"], 1)
+        self.assertIn("generated_at", data)
+        self.assertEqual(data["sources"], {"letterboxd": [{"title": "F"}]})
+
+
+class TestInject(unittest.TestCase):
+    def test_missing_marker_raises(self):
+        from build import inject, _make_pattern
+        with self.assertRaises(RuntimeError):
+            inject("<p>no markers</p>", _make_pattern("music"), "x", "music")
+
+    def test_backslashes_in_content_are_literal(self):
+        """CSS escapes like content: "\\2022" must not be read as regex group references."""
+        from build import inject, _make_pattern
+        src = "<!-- style:start -->\n<!-- build -->\n<!-- style:end -->"
+        out = inject(src, _make_pattern("style"), 'a::before { content: "\\2022"; }', "style")
+        self.assertIn('content: "\\2022"', out)
+
+
+class TestBuildSmoke(unittest.TestCase):
+    """cmd_build() end to end with every network call failing."""
+
+    def _run(self, last_good):
+        import json
+        import build
+        from unittest import mock
+
+        def boom(*a, **k):
+            raise RuntimeError("network disabled in tests")
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        site = os.path.join(self.tmp.name, "_site")
+        status = os.path.join(self.tmp.name, "feed-status.json")
+        patches = [
+            mock.patch.object(build, "SITE_DIR", site),
+            mock.patch.object(build, "FEED_STATUS_PATH", status),
+            mock.patch.object(build, "load_last_good", return_value=last_good),
+            mock.patch.object(build, "generate_og_image", return_value=False),
+            mock.patch.object(build, "load_tokens",
+                              return_value={"oauth_token": "tok1", "oauth_token_secret": "sec1"}),
+            mock.patch.object(build, "GRAVATAR_API_KEY", "gkey"),
+            mock.patch.object(build, "LASTFM_API_KEY", "lkey"),
+            mock.patch.object(build, "INSTAPAPER_CONSUMER_KEY", "ikey"),
+            mock.patch.object(build, "TMDB_TOKEN", "tkey"),
+        ]
+        for name in ("fetch_gravatar", "fetch_goodreads_currently_reading", "fetch_goodreads_read",
+                     "fetch_letterboxd", "fetch_instapaper_starred", "fetch_lastfm_top_tracks",
+                     "fetch_tmdb_data", "fetch_openlibrary_description",
+                     "fetch_lastfm_track_info", "fetch_lastfm_artist_info"):
+            patches.append(mock.patch.object(build, name, side_effect=boom))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.site, self.status_path = site, status
+        build.cmd_build()
+
+    def _fixture_sources(self):
+        import json
+        with open(FEEDS_FIXTURE, encoding="utf-8") as f:
+            return json.load(f)["sources"]
+
+    def test_renders_from_last_good_when_every_fetch_fails(self):
+        import json
+        sources = self._fixture_sources()
+        self._run(self._fixture_sources())
+        with open(os.path.join(self.site, "index.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("Fixture Read Book", page)
+        self.assertIn("Fixture Film", page)
+        self.assertNotIn("<!-- build -->", page)
+        with open(os.path.join(self.site, "feeds.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["sources"], sources)
+        for name in ("404.html", "_headers", "og-image.png", "sitemap.xml"):
+            self.assertTrue(os.path.exists(os.path.join(self.site, name)), name)
+        with open(self.status_path, encoding="utf-8") as f:
+            status = json.load(f)["sources"]
+        for name in SOURCE_NAMES:
+            self.assertEqual(status[name]["status"], "failed", name)
+
+    def test_exits_when_a_source_has_no_data(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._run({})
+        self.assertEqual(cm.exception.code, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.site, "index.html")))
+        self.assertTrue(os.path.exists(self.status_path))
+
+
+class TestCspCheck(unittest.TestCase):
+    """Image hosts on the page must be allowed by img-src in static/_headers."""
+
+    def setUp(self):
+        import build
+        with open(os.path.join(build.STATIC_DIR, "_headers"), encoding="utf-8") as f:
+            self.headers = f.read()
+        self.check = build.csp_missing_image_hosts
+
+    def test_allowed_hosts_pass(self):
+        page = ('<img class="avatar" src="https://0.gravatar.com/avatar/x?s=192">'
+                '<div data-cover="https://i.gr-assets.com/a.jpg"></div>'
+                '<div data-poster="https://image.tmdb.org/t/p/w300/b.jpg"></div>')
+        self.assertEqual(self.check(page, self.headers), [])
+
+    def test_unknown_host_reported(self):
+        page = ('<div data-cover="https://m.media-amazon.com/x.jpg"></div>'
+                '<div data-cover="https://m.media-amazon.com/y.jpg"></div>')
+        self.assertEqual(self.check(page, self.headers), ["m.media-amazon.com"])
+
+    def test_wildcard_does_not_match_apex_lookalike(self):
+        page = '<img src="https://evilgravatar.com/a.png">'
+        self.assertEqual(self.check(page, self.headers), ["evilgravatar.com"])
 
 
 if __name__ == "__main__":

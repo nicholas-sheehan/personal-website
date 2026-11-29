@@ -8,7 +8,7 @@
 | `staging` | Pre-production — full build with real data | staging.nicsheehan.pages.dev (Cloudflare Pages preview) |
 | Feature branches | Active development — one per iteration | Local preview only |
 
-**Never push directly to `main`.** All changes flow through a pull request. The build bot pushes feed updates directly as part of CI via a dedicated deploy key (`BOT_DEPLOY_KEY`) — this is the only exception. Bot commits use `[skip ci]` to prevent retriggering the workflow.
+**Never push directly to `main`.** All changes flow through a pull request.
 
 ## How changes move to production
 
@@ -40,7 +40,7 @@ mkdir -p _site && cp index.html _site/ && html5validator --root _site/ --log INF
 
 ## Stage 2 — Staging review
 
-Push to the `staging` branch. GitHub Actions runs a full build using real API secrets, commits the result back to `staging`, and deploys to Cloudflare Pages. Open the staging preview URL in your browser.
+Push to the `staging` branch. GitHub Actions runs a full build using real API secrets and deploys to Cloudflare Pages. Open the staging preview URL in your browser.
 
 **Use for:** data pipeline changes, new API fields, new content sources.
 
@@ -60,6 +60,6 @@ Open a pull request from `staging` to `main`. Review the diff. **Merge using a m
 | `staging` | ✅ runs | ✅ runs → staging.nicsheehan.pages.dev | manual runs only (`workflow_dispatch`) |
 | Feature branches | ❌ not triggered | ❌ not triggered | ❌ not triggered |
 
-**CI internals:** Concurrent runs on the same branch are cancelled (concurrency key on `github.ref`). Built `_site/` is passed from the build job to the deploy job via GitHub artifact (no `git pull` race). HTML is validated with `html5validator` and CSS is linted with Stylelint (`declaration-property-value-no-unknown`) before deploy — both steps are blocking. Bot commit is skipped when only the `<!-- updated -->` timestamp changed.
+**CI internals:** Concurrent runs on the same branch are cancelled (concurrency key on `github.ref`). Built `_site/` is passed from the build job to the deploy job via GitHub artifact (no `git pull` race). HTML is validated with `html5validator` and CSS is linted with Stylelint (`declaration-property-value-no-unknown`) before deploy — both steps are blocking.
 
-**Commit signing:** All personal commits (via 1Password SSH agent, `id_ed25519_github` key) and bot commits (GPG key via `BOT_GPG_KEY` secret) are signed. Signed commits show "Verified" on GitHub. **Push detector:** `.github/workflows/push-detector.yml` triggers on every push to `main`; opens a GitHub Issue if the commit's git author is not `github-actions[bot]` and the message doesn't start with "Merge pull request" — catching any direct human push that bypasses the PR requirement.
+**Commit signing:** All personal commits (via 1Password SSH agent, `id_ed25519_github` key) are signed. Signed commits show "Verified" on GitHub. **Push detector:** `.github/workflows/push-detector.yml` triggers on every push to `main`; opens a GitHub Issue if the commit message doesn't start with "Merge pull request" — catching any direct human push that bypasses the PR requirement.

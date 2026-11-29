@@ -4,7 +4,7 @@ Personal website for Nicholas Sheehan. A static site that pulls all its content 
 
 ## How it works
 
-`build.py` fetches data from external services, injects it into `index.html`, and Cloudflare Pages serves the result. A GitHub Actions workflow runs this daily at 9am AEDT / 8am AEST, commits any changes, and deploys.
+`build.py` fetches data from external services, renders `templates/index.html` and `static/` into `_site/`, and CI deploys `_site/` to Cloudflare Pages. Nothing built is committed. A GitHub Actions workflow runs this daily in the early morning (Melbourne time; GitHub's scheduler can start it late), on every push to `main`, and on every pull request (as a preview at `pr-<N>.nicsheehan.pages.dev`).
 
 See [docs/architecture.md](docs/architecture.md) for a full diagram of the build and hosting stack, and [docs/pipeline.md](docs/pipeline.md) for the development workflow and branch strategy.
 
@@ -24,8 +24,8 @@ See [docs/architecture.md](docs/architecture.md) for a full diagram of the build
 
 ## When does the site update?
 
-- **Automatically** every day at 9am AEDT / 8am AEST via GitHub Actions
-- **On every push** to `main` or `staging` (staging deploys to `staging.nicsheehan.pages.dev`)
+- **Automatically** every day in the early morning, Melbourne time (GitHub's scheduler is best-effort, so the start time is not guaranteed)
+- **On every push** to `main`; every pull request deploys a preview to `pr-<N>.nicsheehan.pages.dev`
 - **Manually** from the [Actions tab](https://github.com/nicholas-sheehan/personal-website/actions/workflows/build.yml) → "Run workflow"
 
 ## GitHub secrets
@@ -43,7 +43,7 @@ These are configured in the repo under Settings → Secrets and variables → Ac
 | `TMDB_READ_ACCESS_TOKEN` | TMDB API Read Access Token (v4) for film posters/director/synopsis. Get from themoviedb.org/settings/api under "API Read Access Token". |
 | `CLOUDFLARE_API_TOKEN` | Cloudflare API token with "Cloudflare Pages: Edit" + "Workers Scripts: Edit" permissions — used by CI to deploy Pages and the now-playing Worker via wrangler |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID — used alongside the API token for Pages deployment |
-| `BOT_GPG_KEY` | Armored GPG private key used by CI to sign bot commits (`github-actions[bot]`). Generated locally, registered public key on GitHub account for "Verified" badge. |
+| `BOT_GPG_KEY` | No longer used: CI no longer commits. Deleted at the cutover. |
 
 ## Running locally
 
@@ -57,6 +57,12 @@ INSTAPAPER_OAUTH_TOKEN_SECRET="your-secret" \
 LASTFM_API_KEY="your-key" \
 TMDB_READ_ACCESS_TOKEN="your-token" \
 python3 build.py
+```
+
+Output goes to `_site/` (gitignored). Sources without credentials keep the last good data from the live site's `feeds.json`. To build fully offline-safe from the test fixture instead:
+
+```bash
+LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py
 ```
 
 Goodreads (public profile page + shelf widget), Open Library and Letterboxd (RSS) work without any credentials.
@@ -80,16 +86,16 @@ wrangler secret put LASTFM_API_KEY   # store key in Cloudflare (not GitHub Secre
 wrangler deploy
 ```
 
-The Worker URL (`now-playing.b-tonic.workers.dev`) is configured in `site.toml` under `[worker]` and is read by `build.py` to inject the correct endpoint into `index.html` at build time.
+The Worker URL (`now-playing.b-tonic.workers.dev`) is set in the now-playing script in `templates/index.html`.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
 | `site.toml` | Site config — metadata, OG tags, analytics, and data source URLs. Read by `build.py` at build time. |
-| `index.html` | The site. Contains comment markers (`<!-- tag:start/end -->`) where build.py injects content. |
+| `templates/index.html` | The page template. Each `<!-- tag:start/end -->` marker block holds a placeholder that `build.py` fills. |
+| `static/` | Files copied verbatim into `_site/`: `_headers` (security headers and CSP), `404.html`, favicons, fallback `og-image.png`, `robots.txt`. |
 | `style.css` | Styling. |
-| `build.py` | Build script that fetches all data and updates index.html. |
-| `CNAME` | Custom domain record (kept for reference; domain is configured in Cloudflare Pages dashboard). |
-| `.github/workflows/build.yml` | GitHub Actions workflow for scheduled builds and deployment. Bot commits are GPG-signed. |
-| `.github/workflows/push-detector.yml` | Workflow that opens a GitHub Issue on any direct push to `main` that isn't a bot commit or PR merge. |
+| `build.py` | Build script that fetches all data and renders the site into `_site/`. |
+| `.github/workflows/build.yml` | GitHub Actions workflow: tests, build, lint, and deploy (production from `main`, previews for PRs). |
+| `.github/workflows/push-detector.yml` | Workflow that opens a GitHub Issue on any direct push to `main` that isn't a PR merge. |

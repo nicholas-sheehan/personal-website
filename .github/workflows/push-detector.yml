@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   detect:
-    if: ${{ github.event.head_commit.author.name != 'github-actions[bot]' && !startsWith(github.event.head_commit.message, 'Merge pull request') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'Merge pull request') }}
     runs-on: ubuntu-latest
     steps:
       - name: Open alert issue
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const short = context.sha.slice(0, 7);

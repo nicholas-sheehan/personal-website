@@ -224,14 +224,14 @@ Removed from the repo: root `index.html` (moved), `sitemap.xml` (generated), `.o
 - Produces: path constants, all joined to `_SCRIPT_DIR`: `TEMPLATE_PATH` (`templates/index.html`), `STATIC_DIR` (`static`), `SITE_DIR` (`_site`), `STYLE_PATH`, `ASSETS_DIR`, `FEED_STATUS_PATH`.
 - Produces: placeholder constant `PLACEHOLDER = "<!-- build -->"`.
 
-- [ ] **Step 1:** `git mv` and `git rm` the files above (use `git`, so history follows).
-- [ ] **Step 2:** In the template, replace everything between each `<!-- X:start -->` / `<!-- X:end -->` pair in `MARKERS` with the single line `<!-- build -->`. Keep the marker lines and their indentation.
-- [ ] **Step 3:** Delete the whole hidden currently-reading block: the comment "Currently reading data (hidden …)", the `<div hidden aria-hidden="true">`, the `goodreads` markers inside it and its closing `</div>`. Delete `GOODREADS_PATTERN` from `build.py`.
-- [ ] **Step 4:** Footer countdown (D3). In the first inline script after `<!-- jsonld:end -->`, keep the half that localises `.colophon-buildtime` and delete everything from `var e=document.querySelector('.next-update')` to the end of that IIFE body. Delete the `.next-update` rule from `style.css`.
-- [ ] **Step 5:** Now-playing script: make `update()` start with `if(document.hidden)return;` and add, after the `setInterval` call, `document.addEventListener('visibilitychange',function(){if(!document.hidden)update();});`.
-- [ ] **Step 6:** `cmd_favicons` writes into `static/`.
-- [ ] **Step 7: Test** `TestTemplate.test_every_marker_appears_exactly_once`: for each tag in `build.MARKERS`, the template contains `<!-- {tag}:start -->` once and `<!-- {tag}:end -->` once. And `test_no_goodreads_hidden_block`: `"<!-- goodreads:start -->"` is not in the template. Run; expect pass.
-- [ ] **Step 8:** Commit: `refactor: move page to templates/, deployables to static/; drop countdown and hidden block`. (The build is broken until Task 6; that is expected inside this PR.)
+- [x] **Step 1:** `git mv` and `git rm` the files above (use `git`, so history follows).
+- [x] **Step 2:** In the template, replace everything between each `<!-- X:start -->` / `<!-- X:end -->` pair in `MARKERS` with the single line `<!-- build -->`. Keep the marker lines and their indentation.
+- [x] **Step 3:** Delete the whole hidden currently-reading block: the comment "Currently reading data (hidden …)", the `<div hidden aria-hidden="true">`, the `goodreads` markers inside it and its closing `</div>`. Delete `GOODREADS_PATTERN` from `build.py`.
+- [x] **Step 4:** Footer countdown (D3). In the first inline script after `<!-- jsonld:end -->`, keep the half that localises `.colophon-buildtime` and delete everything from `var e=document.querySelector('.next-update')` to the end of that IIFE body. Delete the `.next-update` rule from `style.css`.
+- [x] **Step 5:** Now-playing script: make `update()` start with `if(document.hidden)return;` and add, after the `setInterval` call, `document.addEventListener('visibilitychange',function(){if(!document.hidden)update();});`.
+- [x] **Step 6:** `cmd_favicons` writes into `static/`.
+- [x] **Step 7: Test** `TestTemplate.test_every_marker_appears_exactly_once`: for each tag in `build.MARKERS`, the template contains `<!-- {tag}:start -->` once and `<!-- {tag}:end -->` once. And `test_no_goodreads_hidden_block`: `"<!-- goodreads:start -->"` is not in the template. Run; expect pass.
+- [x] **Step 8:** Commit: `refactor: move page to templates/, deployables to static/; drop countdown and hidden block`. (The build is broken until Task 6; that is expected inside this PR.)
 
 ### Task 5: Last-good store and source resolution
 
@@ -268,14 +268,14 @@ last_good_url = "https://nicsheehan.pages.dev/feeds.json"
 
 `tests/fixtures/feeds.json`: schema 1 with one hand-written item per source, using these shapes: gravatar = the `slim_gravatar` shape; books = `{title, author, rating, cover, large_cover, description, book_id, url}`; films = `{title, year, rating, url, watched, poster, director, synopsis}`; articles = `{title, url, description}`; tracks = `{title, artist, plays, url, album, bio}`. Use `i.gr-assets.com` and `image.tmdb.org` hosts for images.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestLoadLastGood`: `test_reads_local_fixture` (returns six sources); `test_html_body_returns_empty` (temp file containing `<!DOCTYPE html>…`); `test_wrong_schema_returns_empty` (`{"schema": 99, "sources": {}}`); `test_missing_file_returns_empty`.
   - `TestSlimGravatar.test_only_whitelisted_fields`: input includes `contact_info: {"email": "a@b.c", "cell_phone": "123"}`, `payments`, `user_id`; output keys equal the whitelist exactly, `email == "a@b.c"`, and `"123"` appears nowhere in `json.dumps(output)`.
   - `TestResolveSource`: `test_ok_returns_fresh`; `test_exception_falls_back_and_records_failure`; `test_skipped_uses_last_good`; `test_empty_suspicious_source_falls_back` (`letterboxd` returns `[]`, last good has 5 → last good returned, status `failed`, error mentions `0 items`); `test_empty_currently_reading_is_ok` (returns `[]`, status `ok`); `test_no_last_good_returns_none`.
   - `TestReuseEnrichment.test_copies_missing_fields_by_key` and `test_does_not_overwrite_fresh_values`.
   - `TestEnrichmentStatus`: `test_tmdb_all_lookups_fail_records_failure`; `test_tmdb_skips_already_enriched_films` (fetch stub call count is 0, no status recorded); `test_tmdb_no_token_skipped`.
-- [ ] **Step 2:** Run; expect failures. Implement. Run; expect pass.
-- [ ] **Step 3:** Commit: `feat(build): last-good store, source resolution, enrichment reuse and status`.
+- [x] **Step 2:** Run; expect failures. Implement. Run; expect pass.
+- [x] **Step 3:** Commit: `feat(build): last-good store, source resolution, enrichment reuse and status`.
 
 ### Task 6: Render pipeline
 
@@ -297,14 +297,14 @@ last_good_url = "https://nicsheehan.pages.dev/feeds.json"
 6. Assemble: remove `SITE_DIR`, copy `STATIC_DIR` to it, then write `index.html`, `sitemap.xml` and `feeds.json` into it. Call `generate_og_image(profile, SITE_DIR/og-image.png)`; when it returns `False` the copied fallback stays.
 7. Write `feed-status.json` and print the summary line.
 
-- [ ] **Step 1: Failing tests** (patch `build.SITE_DIR` and `build.FEED_STATUS_PATH` to a temp dir, patch `build.generate_og_image` to return `False`, patch every `fetch_*` to raise):
+- [x] **Step 1: Failing tests** (patch `build.SITE_DIR` and `build.FEED_STATUS_PATH` to a temp dir, patch `build.generate_og_image` to return `False`, patch every `fetch_*` to raise):
   - `TestBuildSmoke.test_renders_from_last_good_when_every_fetch_fails`: `load_last_good` patched to return the fixture's sources. After `cmd_build()`: `index.html` exists, contains the fixture's book title and film title, and does not contain `<!-- build -->`; `feeds.json` `sources` equals the fixture's; `404.html`, `_headers`, `og-image.png` and `sitemap.xml` exist; the six sources are `failed` in `feed-status.json`.
   - `TestBuildSmoke.test_exits_when_a_source_has_no_data`: `load_last_good` returns `{}`; `cmd_build()` raises `SystemExit` with code 1; `SITE_DIR/index.html` does not exist; `feed-status.json` exists.
   - `TestInject.test_missing_marker_raises`.
-- [ ] **Step 2:** Run; expect failures (Task 7 files `404.html` and `_headers` are also needed; create them first if you prefer, or expect that one assertion to fail until Task 7).
-- [ ] **Step 3:** Implement. Update the module docstring: sources, usage (`build.py`, `build.py auth`, `build.py favicons`), and the fact that output goes to `_site/`.
-- [ ] **Step 4:** Run `python3 -m unittest tests.test_build`; expect pass.
-- [ ] **Step 5:** Commit: `refactor(build): render template into _site/, never write back to the repo`.
+- [x] **Step 2:** Run; expect failures (Task 7 files `404.html` and `_headers` are also needed; create them first if you prefer, or expect that one assertion to fail until Task 7).
+- [x] **Step 3:** Implement. Update the module docstring: sources, usage (`build.py`, `build.py auth`, `build.py favicons`), and the fact that output goes to `_site/`.
+- [x] **Step 4:** Run `python3 -m unittest tests.test_build`; expect pass.
+- [x] **Step 5:** Commit: `refactor(build): render template into _site/, never write back to the repo`.
 
 ### Task 7: Headers, 404 page, CSP check, and the workflow
 
@@ -494,24 +494,25 @@ updates:
 
 **`.gitignore`:** no change needed for `_site/`, `node_modules/`, `feed-status.json` (already listed).
 
-- [ ] **Step 1:** Create `static/_headers` and `static/404.html`.
-- [ ] **Step 2:** CSP check: failing tests, implement, pass.
-- [ ] **Step 3:** Replace `build.yml`; update `push-detector.yml` and `worker.yml`; add `dependabot.yml`; apply SHA pins.
-- [ ] **Step 4:** Minimal doc truth-fixes only: README "Running locally" now says output is in `_site/`; remove statements about the bot committing `index.html`. Leave the rest for PR C.
-- [ ] **Step 5:** Commit: `feat: headers and 404 in repo, single-job CI with PR previews, pinned actions`.
+- [x] **Step 1:** Create `static/_headers` and `static/404.html`.
+- [x] **Step 2:** CSP check: failing tests, implement, pass.
+- [x] **Step 3:** Replace `build.yml`; update `push-detector.yml` and `worker.yml`; add `dependabot.yml`; apply SHA pins.
+- [x] **Step 4:** Minimal doc truth-fixes only: README "Running locally" now says output is in `_site/`; remove statements about the bot committing `index.html`. Leave the rest for PR C.
+- [x] **Step 5:** Commit: `feat: headers and 404 in repo, single-job CI with PR previews, pinned actions`.
 
 ### Task 8: Verify and ship PR B
 
-- [ ] **Step 1: Local.** The live `feeds.json` does not exist yet, so point at the fixture: `LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py`, then `python3 -m unittest tests.test_build && npm test && npm run lint:html && npm run lint:css`. All exit 0. Open `_site/index.html` in the built-in browser and confirm the layout matches production apart from the missing countdown.
-- [ ] **Step 2:** With the owner's approval, push and open a PR `feat/restructure` → `main`. This is the first run of the new workflow; CI has real secrets, so every source fetches fresh.
-- [ ] **Step 3: Preview checks** on `https://pr-<N>.nicsheehan.pages.dev`:
+- [x] **Step 1: Local.** The live `feeds.json` does not exist yet, so point at the fixture: `LAST_GOOD_URL=tests/fixtures/feeds.json python3 build.py`, then `python3 -m unittest tests.test_build && npm test && npm run lint:html && npm run lint:css`. All exit 0. Open `_site/index.html` in the built-in browser and confirm the layout matches production apart from the missing countdown.
+- [x] **Step 2:** With the owner's approval, push and open a PR `feat/restructure` → `main`. This is the first run of the new workflow; CI has real secrets, so every source fetches fresh.
+- [x] **Step 3: Preview checks** on `https://pr-<N>.nicsheehan.pages.dev`:
   - Page renders with all four panels and both status strips; the now-playing strip appears (proves Worker CORS for previews).
   - `curl -sI <preview>/ | grep -i "content-security-policy\|strict-transport\|x-frame-options"` shows all three, with `X-Frame-Options: DENY`.
   - `curl -s -o /dev/null -w "%{http_code}" <preview>/nope` prints `404`.
   - `curl -s <preview>/feeds.json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['schema'], sorted(d['sources']))"` prints `1` and the six source names.
   - `curl -s <preview>/feeds.json | grep -c contact_info` prints `0`.
   - Browser console shows no CSP violations.
-- [ ] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`.
+- [ ] **Step 3b: (owner) Turn off Cloudflare Pages Git deployments before merging.** The Pages project `nicsheehan` also has Cloudflare's own Git integration (the "Cloudflare Pages" check from the `cloudflare-workers-and-pages` app). That integration deploys the repo root, not `_site/`: after this PR, every merge to `main` would publish a site with no homepage until the wrangler deploy lands. A docs-only merge (skipped by `paths-ignore`) would leave production broken until the next daily build, and D8 would not hold. In the dashboard, go to project `nicsheehan` → Settings → Builds / Branch control: set automatic production deployments to off and preview deployments to "None". Verify: the next commit pushed to the PR branch gets no "Cloudflare Pages" check (`gh api repos/nicholas-sheehan/personal-website/commits/<sha>/check-runs --jq '.check_runs[].name'`). **Merge is blocked until this passes.**
+- [ ] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`, that `curl -s -o /dev/null -w "%{http_code}" https://www.nicsheehan.com/build.py` prints `404` (the repo root is not served), and that the merge commit has no "Cloudflare Pages" check.
 - [ ] **Step 5:** Trigger "Run workflow" on `main` once more and confirm in the log that the build loaded last-good data from `feeds.json` without a warning and that `feed-alerts` ran.
 
 ---
@@ -559,7 +560,7 @@ Never written in any doc: test counts, action version numbers, line numbers, or 
 - [ ] **Step 1:** `mkdir docs/plans/archive && git mv docs/plans/2026-0*.md docs/plans/archive/`. This plan and `2026-11-29-feed-failure-alerts.md` move too once PR C is otherwise complete.
 - [ ] **Step 2:** Create `docs/changelog.md` by condensing `docs/roadmap.md` (iterations 1–14, batches A–D, Goodreads fix, feed alerts, this restructure).
 - [ ] **Step 3:** Rewrite `docs/roadmap.md`. Open items: boot-sequence skip on repeat visits (front end); self-hosting JetBrains Mono (removes two CSP origins); the variable-font experiment if the stash was kept. Decided against (add): Iteration 15 Data Explorer (dropped 2026-11-29); Worker KV caching (in-memory cache used); committing build output; a long-lived `staging` branch. Keep the three existing "decided against" entries.
-- [ ] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
+- [ ] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. `docs/architecture.md` states that the Pages project's Git auto-deployments are disabled and that wrangler from CI is the only deploy path. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
 - [ ] **Step 5:** Rewrite `README.md`. Secrets table lists exactly the secrets referenced in the workflows. "When does the site update" says daily, early morning Melbourne time, start time not guaranteed.
 - [ ] **Step 6: Verify:** `grep -rn "staging\|BOT_DEPLOY_KEY\|BOT_GPG_KEY\|TMDB_API_KEY\|html5validator\|skip ci\|Twitter\|\[worker\]\|og-image-hash" README.md docs/*.md CLAUDE.md` returns matches only in `docs/changelog.md` and `docs/roadmap.md`. `wc -l` shows every file within its cap. Every `docs/plans/…` path mentioned in a doc exists.
 - [ ] **Step 7:** Commit: `docs: one home per fact; changelog split from roadmap; plans archived`.

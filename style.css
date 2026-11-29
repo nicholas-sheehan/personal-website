@@ -894,13 +894,6 @@ main {
   animation: pulse-breathe 3s ease-in-out infinite;
 }
 
-.next-update {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  color: var(--text-dim);
-  letter-spacing: 0.06em;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pulse-dot {
     animation: none;

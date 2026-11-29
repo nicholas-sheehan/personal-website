@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "generated_at": "2026-11-29T00:00:00Z",
+  "sources": {
+    "gravatar": {
+      "display_name": "Test Person",
+      "job_title": "Product Manager",
+      "company": "Example Co",
+      "location": "Melbourne, Australia",
+      "description": "A short fixture bio.",
+      "avatar_url": "https://0.gravatar.com/avatar/0000000000000000000000000000000000000000000000000000000000000000",
+      "profile_url": "https://gravatar.com/example",
+      "links": [
+        {"label": "GitHub", "url": "https://github.com/example"},
+        {"label": "Goodreads", "url": "https://www.goodreads.com/user/show/1"}
+      ],
+      "verified_accounts": [
+        {"url": "https://www.linkedin.com/in/example"}
+      ],
+      "email": "hello@example.com"
+    },
+    "goodreads-currently-reading": [
+      {
+        "title": "Fixture Currently Reading",
+        "author": "Reading Author",
+        "rating": 0,
+        "cover": "https://i.gr-assets.com/images/S/compressed.photo.goodreads.com/books/1l/111._SX98_.jpg",
+        "large_cover": "https://i.gr-assets.com/images/S/compressed.photo.goodreads.com/books/1l/111.jpg",
+        "description": "",
+        "book_id": "111",
+        "url": "https://www.goodreads.com/book/show/111"
+      }
+    ],
+    "goodreads-read": [
+      {
+        "title": "Fixture Read Book",
+        "author": "Book Author",
+        "rating": 4,
+        "cover": "https://i.gr-assets.com/images/S/compressed.photo.goodreads.com/books/2l/222._SX98_.jpg",
+        "large_cover": "https://i.gr-assets.com/images/S/compressed.photo.goodreads.com/books/2l/222.jpg",
+        "description": "A synopsis from Open Library.",
+        "book_id": "222",
+        "url": "https://www.goodreads.com/book/show/222"
+      }
+    ],
+    "letterboxd": [
+      {
+        "title": "Fixture Film",
+        "year": "2024",
+        "rating": 3.5,
+        "url": "https://letterboxd.com/example/film/fixture-film/",
+        "watched": "Watched November 2026",
+        "poster": "https://image.tmdb.org/t/p/w300/fixture.jpg",
+        "director": "Film Director",
+        "synopsis": "A synopsis from TMDB."
+      }
+    ],
+    "instapaper": [
+      {
+        "title": "Fixture Article",
+        "url": "https://example.com/article",
+        "description": "An article description."
+      }
+    ],
+    "lastfm": [
+      {
+        "title": "Fixture Track",
+        "artist": "Fixture Artist",
+        "plays": 12,
+        "url": "https://www.last.fm/music/Fixture+Artist/_/Fixture+Track",
+        "album": "Fixture Album",
+        "bio": "A short artist bio."
+      }
+    ]
+  }
+}
