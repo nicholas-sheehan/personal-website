@@ -73,7 +73,7 @@ node --test tests/feed-alerts.test.js
 
 ## Worker deployment
 
-The now-playing strip is powered by a Cloudflare Worker. It auto-deploys via CI on every push to `main`. For first-time setup or manual redeploy:
+The now-playing strip is powered by a Cloudflare Worker. It deploys via the separate "Deploy Worker" workflow (`.github/workflows/worker.yml`), which runs on pushes to `main` that change `worker/**` or the workflow itself (or manually via `workflow_dispatch`). For first-time setup or manual redeploy:
 
 ```bash
 cd worker

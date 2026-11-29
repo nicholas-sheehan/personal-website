@@ -56,7 +56,7 @@ Open a pull request from `staging` to `main`. Review the diff. **Merge using a m
 
 | Branch | Build job | Deploy job | Feed alerts job |
 |--------|-----------|------------|-----------------|
-| `main` | ✅ runs | ✅ runs → www.nicsheehan.com + Worker auto-deploy | ✅ runs |
+| `main` | ✅ runs | ✅ runs → www.nicsheehan.com | ✅ runs |
 | `staging` | ✅ runs | ✅ runs → staging.nicsheehan.pages.dev | manual runs only (`workflow_dispatch`) |
 | Feature branches | ❌ not triggered | ❌ not triggered | ❌ not triggered |
 
