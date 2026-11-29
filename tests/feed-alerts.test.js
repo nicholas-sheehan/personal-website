@@ -40,6 +40,7 @@ test('opens an issue for a new failure', async () => {
   assert.equal(name, 'create');
   assert.equal(args.title, 'Feed failing: goodreads-read');
   assert.deepEqual(args.labels, [LABEL]);
+  assert.deepEqual(args.assignees, ['o']);  // repo owner — Assigned notifications bypass Watch settings
   assert.match(args.body, /HTTP Error 404/);
   assert.deepEqual(parseMeta(args.body), {
     first_seen: '2026-11-29T00:00:00Z', last_seen: '2026-11-29T00:00:00Z', failed_runs: 1,
