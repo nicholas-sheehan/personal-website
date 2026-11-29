@@ -222,10 +222,10 @@ Theatrical data experience. The biggest lift — requires a dedicated design ses
 - Lost vs. RSS: finished date and own review text in the book modal (both now behind Goodreads sign-in).
 
 **Follow-ups found during the Goodreads fix:**
-- [ ] **Feed-failure alerting** — a dead source only prints a warning; CI stays green. Open/update a GitHub Issue when any source fails, close it on recovery.
-- [ ] **Run `tests/test_build.py` in CI** — the unit tests exist but no workflow step runs them.
+- [x] **Feed-failure alerting** — done 2026-11-29. `build.py` writes per-source outcomes to `feed-status.json`; new `feed-alerts` job (main + manual runs) keeps one `feed-failure` issue per failing source — opens, updates, closes on recovery. Error text secret-redacted. Logic in `.github/scripts/feed-alerts.js` with `node:test` tests in `tests/feed-alerts.test.js`. Plan: `docs/plans/2026-11-29-feed-failure-alerts.md`. ✅
+- [ ] **Run tests in CI** — neither `python3 -m unittest tests.test_build` nor `node --test tests/feed-alerts.test.js` runs in any workflow.
 - [ ] **Local Java for `html5validator`** — no JRE on the dev Mac, so local HTML validation can't run (`brew install openjdk`).
-- [ ] **CI deprecations** — `cloudflare/wrangler-action@v3` targets Node 20; `html5validator` builds via legacy `setup.py` (breaks in pip 25.3); `npx canceled … wrangler@4.169.0` noise in deploy logs.
+- [ ] **CI deprecations** — `cloudflare/wrangler-action@v3` targets Node 20; `push-detector.yml` uses `actions/github-script@v7` (Node 20 — bump to v9.0.0 like `feed-alerts`); `html5validator` builds via legacy `setup.py` (breaks in pip 25.3); `npx canceled … wrangler@4.169.0` noise in deploy logs.
 
 **Deferred — bundle with future iterations:**
 - [ ] **Worker KV caching for now-playing** — cache Last.fm response in Cloudflare KV for ~15 seconds so rapid page loads don't hammer the API. One extra step in the Worker fetch handler. Bundle with a future iteration rather than shipping alone.

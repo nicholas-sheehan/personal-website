@@ -1273,10 +1273,74 @@ def cmd_auth():
     print("Done ✓")
 
 
+# ══════════════════════════════════════════════════════════════════
+#  Feed status (read by the CI feed-alerts job)
+# ══════════════════════════════════════════════════════════════════
+#
+#  Every source falls back to existing content on failure, so the site keeps
+#  working — but that also hid a month-long Goodreads outage behind a green CI.
+#  The build now records each source's outcome in feed-status.json; the
+#  feed-alerts job in build.yml opens/updates/closes GitHub issues from it.
+
+FEED_STATUS_PATH = "feed-status.json"
+_SECRET_ENV_VARS = (
+    "GRAVATAR_API_KEY", "LASTFM_API_KEY", "TMDB_READ_ACCESS_TOKEN", "TMDB_API_KEY",
+    "INSTAPAPER_CONSUMER_KEY", "INSTAPAPER_CONSUMER_SECRET",
+    "INSTAPAPER_OAUTH_TOKEN", "INSTAPAPER_OAUTH_TOKEN_SECRET",
+)
+_FEED_ERROR_LIMIT = 500
+_MIN_SECRET_LEN = 4  # shorter values would redact ordinary words
+
+
+class FeedStatus:
+    """Per-source build outcomes: ok / failed (with redacted error) / skipped."""
+
+    def __init__(self, secrets=()):
+        # Longest first so a secret containing another secret is fully masked
+        self._secrets = sorted({x for x in secrets if x and len(x) >= _MIN_SECRET_LEN},
+                               key=len, reverse=True)
+        self.sources: dict = {}
+
+    def _redact(self, text: str) -> str:
+        for secret in self._secrets:
+            text = text.replace(secret, "***")
+        return text
+
+    def ok(self, name: str) -> None:
+        self.sources[name] = {"status": "ok"}
+
+    def failed(self, name: str, error: BaseException) -> None:
+        text = self._redact(f"{type(error).__name__}: {error}")
+        if len(text) > _FEED_ERROR_LIMIT:
+            text = text[:_FEED_ERROR_LIMIT - 1] + "…"
+        self.sources[name] = {"status": "failed", "error": text}
+
+    def skipped(self, name: str, reason: str) -> None:
+        self.sources[name] = {"status": "skipped", "reason": reason}
+
+    def failed_sources(self) -> list:
+        return [n for n, v in self.sources.items() if v["status"] == "failed"]
+
+    def to_dict(self) -> dict:
+        return {
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "sources": self.sources,
+        }
+
+    def write(self, path: str) -> None:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=2)
+            f.write("\n")
+
+
 def cmd_build():
-    """Main build: fetch both sources and update index.html."""
+    """Main build: fetch every source, update index.html and write feed-status.json."""
     with open(INDEX_PATH, "r", encoding="utf-8") as f:
         src = f.read()
+
+    tokens = load_tokens()
+    feeds = FeedStatus(secrets=[os.environ.get(v, "") for v in _SECRET_ENV_VARS]
+                       + list((tokens or {}).values()))
 
     # ── <html lang> (from site.toml) ──
     lang = CONFIG["site"].get("lang", "en")
@@ -1328,7 +1392,9 @@ def cmd_build():
                 print(f"  Saved {OG_IMAGE_PATH}")
         else:
             print("OG image inputs unchanged — skipping regeneration.")
+        feeds.ok("gravatar")
     except Exception as e:
+        feeds.failed("gravatar", e)
         print(f"  ⚠  Gravatar fetch failed: {e} — keeping existing content")
 
     # ── Goodreads ──
@@ -1339,7 +1405,9 @@ def cmd_build():
         print(f"  Found {len(books)} book(s) on currently-reading shelf.")
         src = inject(src, GOODREADS_PATTERN, build_book_html(books), "goodreads")
         src = inject(src, GOODREADS_NOW_PATTERN, build_now_reading_html(books), "goodreads-now")
+        feeds.ok("goodreads-currently-reading")
     except Exception as e:
+        feeds.failed("goodreads-currently-reading", e)
         print(f"  ⚠  Goodreads currently-reading fetch failed: {e} — keeping existing content")
 
     print("Fetching Goodreads read shelf (widget)…")
@@ -1348,12 +1416,15 @@ def cmd_build():
         print(f"  Found {len(read_books)} book(s) on read shelf.")
         enrich_goodreads_books(read_books)
         src = inject(src, GOODREADS_READ_PATTERN, build_book_html(read_books), "goodreads-read")
+        feeds.ok("goodreads-read")
     except Exception as e:
+        feeds.failed("goodreads-read", e)
         print(f"  ⚠  Goodreads read shelf fetch failed: {e} — keeping existing content")
 
     # ── Letterboxd ──
     if "YOUR_USERNAME" in LETTERBOXD_RSS:
         print("⚠  Skipping Letterboxd — update sources.letterboxd in site.toml first.")
+        feeds.skipped("letterboxd", "sources.letterboxd not configured")
     else:
         print("Fetching Letterboxd RSS…")
         try:
@@ -1362,27 +1433,33 @@ def cmd_build():
             print("Enriching films via TMDB…")
             films = enrich_films_with_tmdb(films, TMDB_API_KEY)
             src = inject(src, LETTERBOXD_PATTERN, build_film_html(films), "letterboxd")
+            feeds.ok("letterboxd")
         except Exception as e:
+            feeds.failed("letterboxd", e)
             print(f"  ⚠  Letterboxd fetch failed: {e} — keeping existing content")
 
     # ── Instapaper ──
-    tokens = load_tokens()
     if INSTAPAPER_CONSUMER_KEY == "YOUR_CONSUMER_KEY":
         print("⚠  Skipping Instapaper — set INSTAPAPER_CONSUMER_KEY env var first.")
+        feeds.skipped("instapaper", "INSTAPAPER_CONSUMER_KEY not set")
     elif tokens is None:
         print("⚠  Skipping Instapaper — run 'python build.py auth' first.")
+        feeds.skipped("instapaper", "no OAuth tokens")
     else:
         print("Fetching Instapaper starred articles…")
         try:
             articles = fetch_instapaper_starred(tokens)
             print(f"  Found {len(articles)} starred article(s).")
             src = inject(src, INSTAPAPER_PATTERN, build_article_html(articles), "instapaper")
+            feeds.ok("instapaper")
         except Exception as e:
+            feeds.failed("instapaper", e)
             print(f"  ⚠  Instapaper fetch failed: {e} — keeping existing content")
 
     # ── Last.fm ──
     if not LASTFM_API_KEY:
         print("⚠  Skipping Last.fm — set LASTFM_API_KEY env var first.")
+        feeds.skipped("lastfm", "LASTFM_API_KEY not set")
     else:
         print("Fetching Last.fm top tracks…")
         try:
@@ -1391,7 +1468,9 @@ def cmd_build():
             print("Enriching tracks via Last.fm…")
             tracks = enrich_tracks_with_lastfm(tracks, LASTFM_API_KEY)
             src = inject(src, MUSIC_PATTERN, build_music_html(tracks), "music")
+            feeds.ok("lastfm")
         except Exception as e:
+            feeds.failed("lastfm", e)
             print(f"  ⚠  Last.fm fetch failed: {e} — keeping existing content")
 
     # ── Inline CSS ──
@@ -1434,6 +1513,12 @@ def cmd_build():
         print(f"Updated {INDEX_PATH} ✓")
     else:
         print(f"No feed content changed — skipping {INDEX_PATH} write (timestamp preserved).")
+
+    # ── Feed status (for the CI feed-alerts job) ──
+    feeds.write(FEED_STATUS_PATH)
+    failed = feeds.failed_sources()
+    print(f"Wrote {FEED_STATUS_PATH} — "
+          + (f"⚠  failed: {', '.join(failed)}" if failed else "all configured sources OK"))
 
 
 def _draw_favicon(size: int) -> "Image.Image":

@@ -18,3 +18,6 @@ CLAUDE.md
 # Build output
 _site/
 node_modules/
+
+# Build status (read by CI feed-alerts job)
+feed-status.json
