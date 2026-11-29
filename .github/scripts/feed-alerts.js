@@ -2,10 +2,13 @@
 //
 // Reads the per-source outcomes build.py writes to feed-status.json and keeps one
 // GitHub issue per failing source (label: feed-failure, title: "Feed failing: <source>"):
-//   failed + no open issue → open one
+//   failed + no open issue → open one, assigned to the repo owner
 //   failed + open issue    → update its body (last seen, failed-run count, latest error)
 //   ok     + open issue    → comment and close
 //   skipped                → nothing (not configured is a choice, not an outage)
+//
+// Assigning matters: "Assigned" is a participating notification, so GitHub emails
+// it even if the owner isn't watching the repo (a new issue alone relies on Watch).
 //
 // Run state lives in a hidden HTML comment in the issue body, so no extra storage is needed.
 
@@ -91,7 +94,7 @@ module.exports = async function feedAlerts({ github, context, core }, status) {
         core.warning(`${source} still failing (run ${meta.failed_runs}) — updated #${issue.number}`);
       } else {
         const { data } = await github.rest.issues.create({
-          owner, repo, title: titleFor(source), body, labels: [LABEL],
+          owner, repo, title: titleFor(source), body, labels: [LABEL], assignees: [owner],
         });
         core.warning(`${source} failing — opened #${data.number}`);
       }
