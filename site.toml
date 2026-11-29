@@ -29,8 +29,8 @@ limit = 5
 username = "tonic-lastfm"
 limit = 5
 
-[sources.nowplaying]
-# Cloudflare Worker — proxies Last.fm user.getRecentTracks, protects API key
-# Deploy: cd worker && wrangler deploy
-# Secret: wrangler secret put LASTFM_API_KEY
-worker_url = "https://now-playing.b-tonic.workers.dev"
+[build]
+# Last good data, republished with every deploy and read at the start of each build so a
+# failing source keeps its previous content. The pages.dev host is used because it is not
+# behind Bot Fight Mode. Override with the LAST_GOOD_URL env var (URL or local file path).
+last_good_url = "https://nicsheehan.pages.dev/feeds.json"

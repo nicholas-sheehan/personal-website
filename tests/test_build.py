@@ -273,5 +273,226 @@ class TestTemplate(unittest.TestCase):
         self.assertNotIn("<!-- goodreads:start -->", self.template)
 
 
+FEEDS_FIXTURE = os.path.join(FIXTURES, "feeds.json")
+SOURCE_NAMES = ["gravatar", "goodreads-currently-reading", "goodreads-read",
+                "letterboxd", "instapaper", "lastfm"]
+
+
+def _write_temp(d: str, name: str, text: str) -> str:
+    path = os.path.join(d, name)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+class TestLoadLastGood(unittest.TestCase):
+    """feeds.json from the live site; anything unexpected means 'no last-good data'."""
+
+    def test_reads_local_fixture(self):
+        from build import load_last_good
+        self.assertEqual(sorted(load_last_good(FEEDS_FIXTURE)), sorted(SOURCE_NAMES))
+
+    def test_html_body_returns_empty(self):
+        """Before the first new deploy, /feeds.json serves the homepage with 200."""
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            path = _write_temp(d, "feeds.json", "<!DOCTYPE html><html><body>home</body></html>")
+            self.assertEqual(load_last_good(path), {})
+
+    def test_wrong_schema_returns_empty(self):
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            path = _write_temp(d, "feeds.json", '{"schema": 99, "sources": {}}')
+            self.assertEqual(load_last_good(path), {})
+
+    def test_missing_file_returns_empty(self):
+        from build import load_last_good
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(load_last_good(os.path.join(d, "nope.json")), {})
+
+
+class TestSlimGravatar(unittest.TestCase):
+    def test_only_whitelisted_fields(self):
+        import json
+        from build import slim_gravatar
+        profile = {
+            "display_name": "N", "job_title": "J", "company": "C", "location": "L",
+            "description": "D", "avatar_url": "https://0.gravatar.com/avatar/x",
+            "profile_url": "https://gravatar.com/n",
+            "links": [{"label": "GitHub", "url": "https://github.com/n", "id": 7}],
+            "verified_accounts": [{"url": "https://x.com/n", "service_type": "x"}],
+            "contact_info": {"email": "a@b.c", "cell_phone": "123"},
+            "payments": {"crypto_wallets": [{"address": "zzz"}]},
+            "user_id": 42,
+        }
+        out = slim_gravatar(profile)
+        self.assertEqual(set(out), {
+            "display_name", "job_title", "company", "location", "description",
+            "avatar_url", "profile_url", "links", "verified_accounts", "email",
+        })
+        self.assertEqual(out["email"], "a@b.c")
+        self.assertEqual(out["links"], [{"label": "GitHub", "url": "https://github.com/n"}])
+        self.assertEqual(out["verified_accounts"], [{"url": "https://x.com/n"}])
+        self.assertNotIn("123", json.dumps(out))
+
+    def test_missing_contact_info_gives_empty_email(self):
+        from build import slim_gravatar
+        self.assertEqual(slim_gravatar({"display_name": "N"})["email"], "")
+
+
+class TestResolveSource(unittest.TestCase):
+    def setUp(self):
+        from build import FeedStatus, resolve_source
+        self.feeds = FeedStatus()
+        self.resolve = resolve_source
+
+    def _status(self, name):
+        return self.feeds.sources[name]
+
+    def test_ok_returns_fresh(self):
+        got = self.resolve("letterboxd", lambda: [{"title": "new"}],
+                           {"letterboxd": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [{"title": "new"}])
+        self.assertEqual(self._status("letterboxd"), {"status": "ok"})
+
+    def test_exception_falls_back_and_records_failure(self):
+        def boom():
+            raise RuntimeError("HTTP 503")
+        got = self.resolve("instapaper", boom, {"instapaper": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [{"title": "old"}])
+        self.assertEqual(self._status("instapaper")["status"], "failed")
+        self.assertIn("HTTP 503", self._status("instapaper")["error"])
+
+    def test_skipped_uses_last_good(self):
+        got = self.resolve("lastfm", None, {"lastfm": [{"title": "old"}]}, self.feeds,
+                           skip_reason="LASTFM_API_KEY not set")
+        self.assertEqual(got, [{"title": "old"}])
+        self.assertEqual(self._status("lastfm"),
+                         {"status": "skipped", "reason": "LASTFM_API_KEY not set"})
+
+    def test_empty_suspicious_source_falls_back(self):
+        last = [{"title": str(i)} for i in range(5)]
+        got = self.resolve("letterboxd", lambda: [], {"letterboxd": last}, self.feeds)
+        self.assertEqual(got, last)
+        self.assertEqual(self._status("letterboxd")["status"], "failed")
+        self.assertIn("0 items", self._status("letterboxd")["error"])
+
+    def test_empty_currently_reading_is_ok(self):
+        """Finishing every book is normal, not a markup change."""
+        got = self.resolve("goodreads-currently-reading", lambda: [],
+                           {"goodreads-currently-reading": [{"title": "old"}]}, self.feeds)
+        self.assertEqual(got, [])
+        self.assertEqual(self._status("goodreads-currently-reading"), {"status": "ok"})
+
+    def test_no_last_good_returns_none(self):
+        def boom():
+            raise RuntimeError("down")
+        self.assertIsNone(self.resolve("letterboxd", boom, {}, self.feeds))
+        self.assertEqual(self._status("letterboxd")["status"], "failed")
+
+
+class TestReuseEnrichment(unittest.TestCase):
+    def test_copies_missing_fields_by_key(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1", "poster": ""}, {"url": "u2"}]
+        previous = [{"url": "u2", "poster": "p2", "director": "d2"},
+                    {"url": "u1", "poster": "p1"}]
+        reuse_enrichment(items, previous, "url", ("poster", "director"))
+        self.assertEqual(items[0]["poster"], "p1")
+        self.assertEqual(items[1], {"url": "u2", "poster": "p2", "director": "d2"})
+
+    def test_does_not_overwrite_fresh_values(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1", "poster": "fresh"}]
+        reuse_enrichment(items, [{"url": "u1", "poster": "stale"}], "url", ("poster",))
+        self.assertEqual(items[0]["poster"], "fresh")
+
+    def test_no_previous_is_noop(self):
+        from build import reuse_enrichment
+        items = [{"url": "u1"}]
+        reuse_enrichment(items, None, "url", ("poster",))
+        self.assertEqual(items, [{"url": "u1"}])
+
+
+class TestEnrichmentStatus(unittest.TestCase):
+    def setUp(self):
+        from build import FeedStatus
+        self.feeds = FeedStatus()
+
+    def test_tmdb_all_lookups_fail_records_failure(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020"}, {"title": "B", "year": "2021"}]
+        with mock.patch.object(build, "fetch_tmdb_data", side_effect=RuntimeError("HTTP 401")):
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"]["status"], "failed")
+        self.assertIn("HTTP 401", self.feeds.sources["tmdb"]["error"])
+
+    def test_tmdb_one_success_is_ok(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020"}, {"title": "B", "year": "2021"}]
+        results = [RuntimeError("timeout"), {"poster": "p", "director": "d", "synopsis": "s"}]
+        with mock.patch.object(build, "fetch_tmdb_data", side_effect=results):
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"], {"status": "ok"})
+        self.assertEqual(films[1]["director"], "d")
+
+    def test_tmdb_skips_already_enriched_films(self):
+        import build
+        from unittest import mock
+        films = [{"title": "A", "year": "2020", "poster": "p", "director": "d", "synopsis": "s"}]
+        with mock.patch.object(build, "fetch_tmdb_data") as stub:
+            build.enrich_films_with_tmdb(films, "token", self.feeds)
+        self.assertEqual(stub.call_count, 0)
+        self.assertNotIn("tmdb", self.feeds.sources)
+
+    def test_tmdb_no_token_skipped(self):
+        import build
+        build.enrich_films_with_tmdb([{"title": "A", "year": "2020"}], "", self.feeds)
+        self.assertEqual(self.feeds.sources["tmdb"]["status"], "skipped")
+
+    def test_openlibrary_all_lookups_fail_records_failure(self):
+        import build
+        from unittest import mock
+        books = [{"title": "A", "author": "X", "description": ""}]
+        with mock.patch.object(build, "fetch_openlibrary_description",
+                               side_effect=RuntimeError("HTTP 500")):
+            build.enrich_goodreads_books(books, self.feeds)
+        self.assertEqual(self.feeds.sources["openlibrary"]["status"], "failed")
+
+    def test_openlibrary_skips_books_with_description(self):
+        import build
+        from unittest import mock
+        books = [{"title": "A", "author": "X", "description": "kept"}]
+        with mock.patch.object(build, "fetch_openlibrary_description") as stub:
+            build.enrich_goodreads_books(books, self.feeds)
+        self.assertEqual(stub.call_count, 0)
+        self.assertNotIn("openlibrary", self.feeds.sources)
+
+    def test_lastfm_skips_tracks_with_album_or_bio(self):
+        import build
+        from unittest import mock
+        tracks = [{"title": "T", "artist": "A", "album": "Al", "bio": ""}]
+        with mock.patch.object(build, "fetch_lastfm_track_info") as t, \
+                mock.patch.object(build, "fetch_lastfm_artist_info") as a:
+            build.enrich_tracks_with_lastfm(tracks, "key")
+        self.assertEqual(t.call_count + a.call_count, 0)
+
+
+class TestWriteFeeds(unittest.TestCase):
+    def test_schema_and_none_omitted(self):
+        import json
+        from build import write_feeds
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "feeds.json")
+            write_feeds(path, {"letterboxd": [{"title": "F"}], "lastfm": None})
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        self.assertEqual(data["schema"], 1)
+        self.assertIn("generated_at", data)
+        self.assertEqual(data["sources"], {"letterboxd": [{"title": "F"}]})
+
+
 if __name__ == "__main__":
     unittest.main()

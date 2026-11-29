@@ -64,7 +64,9 @@ import json
 import os
 import re
 import sys
+import shutil
 import time
+from typing import Any, Callable, Optional
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -361,13 +363,30 @@ def fetch_openlibrary_description(title: str, author: str) -> str:
     return parse_openlibrary_work(_openlibrary_get_json(f"{key}.json")) if key else ""
 
 
-def enrich_goodreads_books(books: list[dict]) -> None:
-    """Add a synopsis from Open Library to each book (best effort, in place)."""
-    for book in books:
+def enrich_goodreads_books(books: list[dict], feeds: "FeedStatus") -> None:
+    """Add an Open Library synopsis to each book that still lacks one (in place).
+
+    Records status "openlibrary": failed only when every lookup raised.
+    """
+    todo = [b for b in books if not b.get("description")]
+    errors = []
+    for book in todo:
         try:
             book["description"] = fetch_openlibrary_description(book["title"], book["author"])
         except Exception as e:
+            errors.append(e)
             print(f"  ⚠  Open Library synopsis for “{book['title']}” failed: {e}")
+    _record_enrichment(feeds, "openlibrary", len(todo), errors)
+
+
+def _record_enrichment(feeds: "FeedStatus", name: str, attempted: int, errors: list) -> None:
+    """ok if at least one lookup completed; failed if every one raised; nothing if none ran."""
+    if not attempted:
+        return
+    if len(errors) == attempted:
+        feeds.failed(name, errors[-1])
+    else:
+        feeds.ok(name)
 
 
 def build_book_html(books: list[dict]) -> str:
@@ -561,19 +580,30 @@ def fetch_tmdb_data(title: str, year: str, api_key: str) -> dict:
     }
 
 
-def enrich_films_with_tmdb(films: list[dict], api_key: str) -> list[dict]:
-    """Add poster/director/synopsis to each film dict via TMDB. Failures are skipped."""
+TMDB_FIELDS = ("poster", "director", "synopsis")
+
+
+def enrich_films_with_tmdb(films: list[dict], api_key: str, feeds: "FeedStatus") -> list[dict]:
+    """Add poster/director/synopsis via TMDB to films that have none of them yet (in place).
+
+    Records status "tmdb": skipped without a token, failed only when every lookup raised.
+    """
     if not api_key:
-        print("  ⚠  TMDB_READ_ACCESS_TOKEN not set — film modals will show Letterboxd data only.")
+        print("  ⚠  TMDB_READ_ACCESS_TOKEN not set — film modals keep last-good or Letterboxd data only.")
+        feeds.skipped("tmdb", "TMDB_READ_ACCESS_TOKEN not set")
         return films
-    for film in films:
+    todo = [f for f in films if not any(f.get(k) for k in TMDB_FIELDS)]
+    errors = []
+    for film in todo:
         try:
             tmdb = fetch_tmdb_data(film["title"], film.get("year", ""), api_key)
             film.update(tmdb)
             if tmdb.get("director"):
                 print(f"    TMDB: {film['title']} → dir. {tmdb['director']}")
         except Exception as e:
+            errors.append(e)
             print(f"  ⚠  TMDB lookup failed for {film['title']!r}: {e}")
+    _record_enrichment(feeds, "tmdb", len(todo), errors)
     return films
 
 
@@ -1096,11 +1126,13 @@ def fetch_lastfm_artist_info(artist: str, api_key: str) -> dict:
 
 
 def enrich_tracks_with_lastfm(tracks: list[dict], api_key: str) -> list[dict]:
-    """Add album and artist bio to each track dict via Last.fm. Failures are skipped."""
+    """Add album and artist bio via Last.fm to tracks that have neither yet. Failures are skipped."""
     if not api_key:
         return tracks
     artist_bios: dict[str, str] = {}
     for track in tracks:
+        if track.get("album") or track.get("bio"):
+            continue
         artist = track["artist"]
         try:
             info = fetch_lastfm_track_info(track["title"], artist, api_key)
@@ -1287,6 +1319,120 @@ def cmd_auth():
     tokens = instapaper_auth(username, password)
     save_tokens(tokens)
     print("Done ✓")
+
+
+# ══════════════════════════════════════════════════════════════════
+#  Last-good store (feeds.json)
+# ══════════════════════════════════════════════════════════════════
+#
+#  Every deploy publishes the data it rendered as /feeds.json. The next build
+#  reads it first, so a source that fails (or is skipped for lack of a secret)
+#  keeps its previous content instead of emptying its panel.
+
+FEEDS_SCHEMA = 1
+SOURCES = ("gravatar", "goodreads-currently-reading", "goodreads-read",
+           "letterboxd", "instapaper", "lastfm")
+# Sources where zero items means the fetch broke (markup change), not real life.
+# Currently-reading is excluded: finishing every book is normal.
+EMPTY_IS_SUSPICIOUS = frozenset({"goodreads-read", "letterboxd", "instapaper", "lastfm"})
+LAST_GOOD_URL = os.environ.get("LAST_GOOD_URL") or CONFIG["build"]["last_good_url"]
+_LAST_GOOD_UA = "nicsheehan.com build (+https://www.nicsheehan.com)"
+
+# The authenticated Gravatar response includes private contact and payment
+# fields; only these reach the public feeds.json.
+_GRAVATAR_FIELDS = ("display_name", "job_title", "company", "location",
+                    "description", "avatar_url", "profile_url")
+
+
+def load_last_good(location: str) -> dict:
+    """Return the "sources" object of a feeds.json at a URL or local path, or {}.
+
+    Never raises: a network error, non-200, HTML body (the site's catch-all
+    before feeds.json existed), bad JSON or wrong schema all mean "no data".
+    """
+    try:
+        if location.startswith("http"):
+            req = urllib.request.Request(location, headers={"User-Agent": _LAST_GOOD_UA})
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status != 200:
+                    raise ValueError(f"HTTP {resp.status}")
+                body = resp.read().decode("utf-8")
+        else:
+            with open(location, encoding="utf-8") as f:
+                body = f.read()
+        data = json.loads(body)
+        if not isinstance(data, dict) or data.get("schema") != FEEDS_SCHEMA:
+            raise ValueError(f"not a schema-{FEEDS_SCHEMA} feeds.json")
+        sources = data.get("sources")
+        if not isinstance(sources, dict):
+            raise ValueError("no sources object")
+    except Exception as e:
+        print(f"  ⚠  No last-good data from {location}: {type(e).__name__}: {e}")
+        return {}
+    print(f"  Loaded last-good data for {len(sources)} source(s) from {location}")
+    return sources
+
+
+def slim_gravatar(profile: dict) -> dict:
+    """Reduce a Gravatar profile to the whitelisted fields the page uses."""
+    slim = {k: profile.get(k) or "" for k in _GRAVATAR_FIELDS}
+    slim["links"] = [{"label": l.get("label", ""), "url": l.get("url", "")}
+                     for l in profile.get("links") or [] if isinstance(l, dict)]
+    slim["verified_accounts"] = [{"url": a.get("url", "")}
+                                 for a in profile.get("verified_accounts") or [] if isinstance(a, dict)]
+    slim["email"] = (profile.get("contact_info") or {}).get("email") or ""
+    return slim
+
+
+def resolve_source(name: str, fetch: Optional[Callable[[], Any]], last_good: dict,
+                   feeds: "FeedStatus", skip_reason: str = "") -> Any:
+    """Fetch one source, falling back to its last-good value; record the outcome.
+
+    Returns None only when the source has neither fresh nor last-good data.
+    """
+    previous = last_good.get(name)
+    if fetch is None:
+        feeds.skipped(name, skip_reason)
+        print(f"  ⚠  Skipping {name} ({skip_reason}) — using last-good data")
+        return previous
+    try:
+        result = fetch()
+    except Exception as e:
+        feeds.failed(name, e)
+        print(f"  ⚠  {name} failed: {e} — using last-good data")
+        return previous
+    if not result and name in EMPTY_IS_SUSPICIOUS and previous:
+        feeds.failed(name, ValueError(f"returned 0 items; last good build had {len(previous)}"))
+        print(f"  ⚠  {name} returned 0 items — keeping {len(previous)} last-good item(s)")
+        return previous
+    feeds.ok(name)
+    return result
+
+
+def reuse_enrichment(items: list, previous: Optional[list], key: str, fields: tuple) -> None:
+    """Copy empty enrichment fields from the last-good item with the same key (in place)."""
+    if not previous:
+        return
+    by_key = {p.get(key): p for p in previous if isinstance(p, dict) and p.get(key)}
+    for item in items:
+        old = by_key.get(item.get(key))
+        if not old:
+            continue
+        for field in fields:
+            if not item.get(field) and old.get(field):
+                item[field] = old[field]
+
+
+def write_feeds(path: str, sources: dict) -> None:
+    """Write the data this build rendered, for the next build's fallback."""
+    data = {
+        "schema": FEEDS_SCHEMA,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "sources": {k: v for k, v in sources.items() if v is not None},
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+        f.write("\n")
 
 
 # ══════════════════════════════════════════════════════════════════

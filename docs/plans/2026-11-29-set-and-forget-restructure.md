@@ -224,14 +224,14 @@ Removed from the repo: root `index.html` (moved), `sitemap.xml` (generated), `.o
 - Produces: path constants, all joined to `_SCRIPT_DIR`: `TEMPLATE_PATH` (`templates/index.html`), `STATIC_DIR` (`static`), `SITE_DIR` (`_site`), `STYLE_PATH`, `ASSETS_DIR`, `FEED_STATUS_PATH`.
 - Produces: placeholder constant `PLACEHOLDER = "<!-- build -->"`.
 
-- [ ] **Step 1:** `git mv` and `git rm` the files above (use `git`, so history follows).
-- [ ] **Step 2:** In the template, replace everything between each `<!-- X:start -->` / `<!-- X:end -->` pair in `MARKERS` with the single line `<!-- build -->`. Keep the marker lines and their indentation.
-- [ ] **Step 3:** Delete the whole hidden currently-reading block: the comment "Currently reading data (hidden …)", the `<div hidden aria-hidden="true">`, the `goodreads` markers inside it and its closing `</div>`. Delete `GOODREADS_PATTERN` from `build.py`.
-- [ ] **Step 4:** Footer countdown (D3). In the first inline script after `<!-- jsonld:end -->`, keep the half that localises `.colophon-buildtime` and delete everything from `var e=document.querySelector('.next-update')` to the end of that IIFE body. Delete the `.next-update` rule from `style.css`.
-- [ ] **Step 5:** Now-playing script: make `update()` start with `if(document.hidden)return;` and add, after the `setInterval` call, `document.addEventListener('visibilitychange',function(){if(!document.hidden)update();});`.
-- [ ] **Step 6:** `cmd_favicons` writes into `static/`.
-- [ ] **Step 7: Test** `TestTemplate.test_every_marker_appears_exactly_once`: for each tag in `build.MARKERS`, the template contains `<!-- {tag}:start -->` once and `<!-- {tag}:end -->` once. And `test_no_goodreads_hidden_block`: `"<!-- goodreads:start -->"` is not in the template. Run; expect pass.
-- [ ] **Step 8:** Commit: `refactor: move page to templates/, deployables to static/; drop countdown and hidden block`. (The build is broken until Task 6; that is expected inside this PR.)
+- [x] **Step 1:** `git mv` and `git rm` the files above (use `git`, so history follows).
+- [x] **Step 2:** In the template, replace everything between each `<!-- X:start -->` / `<!-- X:end -->` pair in `MARKERS` with the single line `<!-- build -->`. Keep the marker lines and their indentation.
+- [x] **Step 3:** Delete the whole hidden currently-reading block: the comment "Currently reading data (hidden …)", the `<div hidden aria-hidden="true">`, the `goodreads` markers inside it and its closing `</div>`. Delete `GOODREADS_PATTERN` from `build.py`.
+- [x] **Step 4:** Footer countdown (D3). In the first inline script after `<!-- jsonld:end -->`, keep the half that localises `.colophon-buildtime` and delete everything from `var e=document.querySelector('.next-update')` to the end of that IIFE body. Delete the `.next-update` rule from `style.css`.
+- [x] **Step 5:** Now-playing script: make `update()` start with `if(document.hidden)return;` and add, after the `setInterval` call, `document.addEventListener('visibilitychange',function(){if(!document.hidden)update();});`.
+- [x] **Step 6:** `cmd_favicons` writes into `static/`.
+- [x] **Step 7: Test** `TestTemplate.test_every_marker_appears_exactly_once`: for each tag in `build.MARKERS`, the template contains `<!-- {tag}:start -->` once and `<!-- {tag}:end -->` once. And `test_no_goodreads_hidden_block`: `"<!-- goodreads:start -->"` is not in the template. Run; expect pass.
+- [x] **Step 8:** Commit: `refactor: move page to templates/, deployables to static/; drop countdown and hidden block`. (The build is broken until Task 6; that is expected inside this PR.)
 
 ### Task 5: Last-good store and source resolution
 
@@ -268,14 +268,14 @@ last_good_url = "https://nicsheehan.pages.dev/feeds.json"
 
 `tests/fixtures/feeds.json`: schema 1 with one hand-written item per source, using these shapes: gravatar = the `slim_gravatar` shape; books = `{title, author, rating, cover, large_cover, description, book_id, url}`; films = `{title, year, rating, url, watched, poster, director, synopsis}`; articles = `{title, url, description}`; tracks = `{title, artist, plays, url, album, bio}`. Use `i.gr-assets.com` and `image.tmdb.org` hosts for images.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `TestLoadLastGood`: `test_reads_local_fixture` (returns six sources); `test_html_body_returns_empty` (temp file containing `<!DOCTYPE html>…`); `test_wrong_schema_returns_empty` (`{"schema": 99, "sources": {}}`); `test_missing_file_returns_empty`.
   - `TestSlimGravatar.test_only_whitelisted_fields`: input includes `contact_info: {"email": "a@b.c", "cell_phone": "123"}`, `payments`, `user_id`; output keys equal the whitelist exactly, `email == "a@b.c"`, and `"123"` appears nowhere in `json.dumps(output)`.
   - `TestResolveSource`: `test_ok_returns_fresh`; `test_exception_falls_back_and_records_failure`; `test_skipped_uses_last_good`; `test_empty_suspicious_source_falls_back` (`letterboxd` returns `[]`, last good has 5 → last good returned, status `failed`, error mentions `0 items`); `test_empty_currently_reading_is_ok` (returns `[]`, status `ok`); `test_no_last_good_returns_none`.
   - `TestReuseEnrichment.test_copies_missing_fields_by_key` and `test_does_not_overwrite_fresh_values`.
   - `TestEnrichmentStatus`: `test_tmdb_all_lookups_fail_records_failure`; `test_tmdb_skips_already_enriched_films` (fetch stub call count is 0, no status recorded); `test_tmdb_no_token_skipped`.
-- [ ] **Step 2:** Run; expect failures. Implement. Run; expect pass.
-- [ ] **Step 3:** Commit: `feat(build): last-good store, source resolution, enrichment reuse and status`.
+- [x] **Step 2:** Run; expect failures. Implement. Run; expect pass.
+- [x] **Step 3:** Commit: `feat(build): last-good store, source resolution, enrichment reuse and status`.
 
 ### Task 6: Render pipeline
 
