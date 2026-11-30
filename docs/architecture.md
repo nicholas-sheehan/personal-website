@@ -1,93 +1,66 @@
 # Site Architecture
 
-nicsheehan.com is a fully headless static site. All content is fetched from external services at build time — there is no CMS, no runtime server, no database.
-
-## How it works
+nicsheehan.com is a fully headless static site. All content is fetched from external services at build time. There is no CMS, no runtime server and no database; the only runtime call is the now-playing Worker.
 
 ```mermaid
 flowchart TD
-    subgraph sources["External Sources — build time"]
-        GV[Gravatar API]
-        GR[Goodreads public pages\nprofile · shelf widget]
-        OL[Open Library API\nbook synopses]
+    subgraph sources["External sources — build time"]
+        GV[Gravatar]
+        GR[Goodreads public pages]
+        OL[Open Library]
         LB[Letterboxd RSS]
-        IP[Instapaper API]
-        LF[Last.fm API]
-        TM[TMDB API]
+        IP[Instapaper]
+        LF[Last.fm]
+        TM[TMDB]
     end
 
-    subgraph repo["GitHub — nicholas-sheehan/personal-website"]
-        CFG[site.toml · style.css · index.html]
-        GA[GitHub Actions\nScheduled daily · on push to main/staging]
-        OUT[_site/: index.html · og-image.png · sitemap.xml · feeds.json\ndeployed, never committed]
+    subgraph ci["GitHub Actions — build job"]
+        BP["build.py\nfetch · fall back to last good · render"]
+        OUT["_site/\nindex.html · feeds.json · sitemap.xml\nog-image.png · _headers · 404.html\nnever committed"]
+        FA[feed-alerts job\nGitHub issue per failing source]
     end
 
-    subgraph hosting["Cloudflare Pages"]
-        PROD[www.nicsheehan.com\nmain branch]
-        STG[staging.nicsheehan.pages.dev\nstaging branch]
+    subgraph hosting["Cloudflare Pages — project nicsheehan"]
+        PROD[www.nicsheehan.com\nfrom main]
+        PREV[pr-N.nicsheehan.pages.dev\nfrom pull requests]
+        LG[nicsheehan.pages.dev/feeds.json\nlast good data]
     end
 
     subgraph browser["Browser — runtime"]
-        GF[Google Fonts CDN\nJetBrains Mono]
-        GC[GoatCounter CDN\nAnalytics]
-        JS[Inline JS\nBoot · Modal · Countdown · Snake]
-        NP[Now-playing fetch\npoll every 30s]
+        JS[Inline JS\nBoot · Modal · Snake · Now-playing poll]
     end
 
-    subgraph worker["Cloudflare Worker — runtime\nnow-playing.b-tonic.workers.dev\ndeployed by the Deploy Worker workflow\non main pushes touching worker/**"]
-        CW[Proxy: Last.fm\nuser.getRecentTracks]
+    subgraph worker["Cloudflare Worker\nnow-playing.b-tonic.workers.dev"]
+        CW[Proxy for Last.fm\nuser.getRecentTracks]
     end
 
-    subgraph monitoring["Monitoring"]
-        UR[UptimeRobot\nevery 5 min]
-        CFN[Cloudflare Notifications\nDDoS · platform status]
-        FA[Feed alerts job\nGitHub issue per failing source]
-    end
-
-    sources --> GA
-    CFG --> GA
-    GA -->|"build.py: fetch · inject · inline CSS\ngenerate OG image · sitemap"| OUT
-    OUT -->|"html5validator + Stylelint · wrangler pages deploy"| hosting
+    sources --> BP
+    LG -->|read at start of build| BP
+    BP --> OUT
+    BP -->|feed-status.json| FA
+    OUT -->|"wrangler pages deploy"| PROD
+    OUT -->|"wrangler pages deploy"| PREV
+    OUT -.->|published with every deploy| LG
     PROD --> browser
-    NP -->|"fetch on load + poll 30s"| CW
-    CW -->|"user.getRecentTracks"| LF
-    UR -->|"HTTP check"| PROD
-    UR -->|"HTTP check"| CW
-    GA -->|"feed-status.json"| FA
+    JS -->|poll every 30 s| CW
+    CW --> LF
 ```
 
 ## Key decisions
 
-- **No runtime server** — Cloudflare Pages serves static files only. Zero infrastructure to maintain.
-- **Build-time content** — all external data is fetched by `build.py` and baked into `index.html`. The browser calls no external data APIs directly, with one exception below.
-- **Cloudflare Worker (now-playing)** — a small Cloudflare Worker at `now-playing.b-tonic.workers.dev` proxies Last.fm `user.getRecentTracks` at runtime. The browser polls it every 30 seconds to show a live "currently playing" strip. Deployed by its own "Deploy Worker" workflow (`.github/workflows/worker.yml`, `wrangler deploy`), which runs on pushes to `main` that change `worker/**` or the workflow; `LASTFM_API_KEY` is stored as a Cloudflare secret, not a GitHub Secret. Responses are cached in memory for 20 s, and CORS allows `www.nicsheehan.com` and any `*.nicsheehan.pages.dev` preview origin.
-- **Inline CSS** — `style.css` is inlined into `index.html` at build time, eliminating a render-blocking request.
-- **Minimal JS** — no framework. Inline scripts only: boot sequence, item detail modal, countdown timer, Snake easter egg, now-playing fetch.
-- **Graceful degradation** — all external fetches are wrapped in try/except. If a source fails, existing content is preserved and the build continues. Each source's outcome (`ok` / `failed` / `skipped`) is written to `feed-status.json` (gitignored) so failures are still surfaced — see Feed alerts below.
+- **Build-time content.** `build.py` renders `templates/index.html` and `static/` into `_site/`. CSS is inlined; JS is inline and framework-free. Nothing built is committed to git.
+- **Last-good fallback.** Every deploy publishes `feeds.json`, the slimmed data behind each panel (Gravatar reduced to whitelisted fields, never the raw response). The next build reads it back. A source that fails, or returns zero items where that is suspicious, keeps its previous content and is recorded as failed. The `pages.dev` host is used because it is not behind Bot Fight Mode.
+- **Hard stop.** If a source fails and there is no last-good data for it, the build exits 1 and nothing deploys; the previous deployment stays live.
+- **Deploys.** The Pages project's automatic Git deployments are turned off. `wrangler pages deploy` from CI is the only deploy path. Cloudflare still reports a "Cloudflare Pages" check on commits for the wrangler upload; that is expected.
+- **Headers.** Security headers, including the CSP, live in `static/_headers` and are deployed with the site, so previews test them. That file is the source of truth for allowed origins: a new browser-called API, CDN, font or image host needs it updated in the same PR. `build.py` also reports image hosts missing from `img-src` as the `csp` feed status.
+- **Now-playing Worker.** Proxies Last.fm `user.getRecentTracks` for the browser, caches responses in memory for 20 s, returns 200 with a null track on any upstream error, and allows CORS from `www.nicsheehan.com` and `*.nicsheehan.pages.dev`. Deployed by `.github/workflows/worker.yml` when `worker/**` changes. `LASTFM_API_KEY` is a Cloudflare secret, separate from the GitHub one.
 
-## Monitoring & alerts
+## Monitoring and alerts
 
-| Tool | What it watches | How |
-|------|----------------|-----|
-| **UptimeRobot** (free tier) | `https://www.nicsheehan.com` + `https://now-playing.b-tonic.workers.dev` | HTTP check every 5 minutes. Alerts on downtime. No Cloudflare IP allowlisting needed — UptimeRobot IPs are not blocked by Bot Fight Mode. |
-| **Cloudflare Notifications** | HTTP DDoS Attack Alert · Cloudflare Status Incident Alert | Free-tier alerts configured in Cloudflare dashboard. Security Events Alert requires Pro plan. |
-| **Feed alerts** (`feed-alerts` job in `build.yml`) | Every build-time data source (Gravatar, both Goodreads shelves, Letterboxd, Instapaper, Last.fm) | Reads `feed-status.json` from the build job. One GitHub issue per failing source (label `feed-failure`, title `Feed failing: <source>`): opened on first failure and assigned to the repo owner (so GitHub notifies even without Watch), body updated on repeat failures, commented + closed on recovery. Skipped (unconfigured) sources are ignored. Error text is secret-redacted by `build.py`. Runs on `main` and manual dispatches. Logic in `.github/scripts/feed-alerts.js`. |
-| **Cloudflare Bot Fight Mode** | All requests to `www.nicsheehan.com` | Enabled in Cloudflare Security settings (free tier). Filters known bot traffic at the edge before it reaches Pages. |
-
-## Content Security Policy
-
-A `Content-Security-Policy` response header is set via a **Cloudflare Transform Rule** (dashboard → `nicsheehan.com` → Rules → Transform Rules → Modify Response Header → "Security headers" rule). It applies to all requests matching hostname `www.nicsheehan.com`.
-
-**Rule: adding any new external resource requires updating the CSP.** If a new data source, CDN, font, or analytics tool is added, its origin must be whitelisted in the appropriate directive or the browser will silently block it in production.
-
-| Directive | Value | Reason |
-|-----------|-------|--------|
-| `default-src` | `'self'` | Fallback for unlisted resource types |
-| `script-src` | `'self' 'unsafe-inline' static.cloudflareinsights.com gc.zgo.at` | Inline JS (build-time) + Cloudflare Analytics beacon + GoatCounter |
-| `connect-src` | `'self' now-playing.b-tonic.workers.dev cloudflareinsights.com nicsheehan.goatcounter.com` | Now-playing Worker fetch + Cloudflare Analytics ping + GoatCounter ping |
-| `img-src` | `'self' data: *.gravatar.com images.gr-assets.com i.gr-assets.com s.gr-assets.com letterboxd.com a.ltrbxd.com image.tmdb.org` | Avatar (Gravatar), book covers (Goodreads), film posters (Letterboxd + TMDB) |
-| `style-src` | `'self' 'unsafe-inline' fonts.googleapis.com` | Inline CSS (build-time) + Google Fonts stylesheet |
-| `font-src` | `'self' fonts.gstatic.com` | JetBrains Mono font files (served by Google) |
-| `frame-ancestors` | `'none'` | Prevent clickjacking (iframe embedding) |
-
-`X-Frame-Options: SAMEORIGIN` is set in the same Cloudflare rule. It duplicates the `frame-ancestors 'none'` CSP directive for older browsers that predate CSP support (IE8+). `X-Content-Type-Options: nosniff` is intentionally omitted from the rule — Cloudflare Pages already sets it by default.
+| Tool | Watches | How |
+|------|---------|-----|
+| **UptimeRobot** (free) | `https://www.nicsheehan.com` and the Worker URL | HTTP check every 5 minutes; alerts on downtime. Its IPs are not blocked by Bot Fight Mode. |
+| **Cloudflare Notifications** (free) | HTTP DDoS attacks, Cloudflare status incidents | Configured in the Cloudflare dashboard. |
+| **Cloudflare Bot Fight Mode** | All requests to `www.nicsheehan.com` | Enabled in Cloudflare Security settings. |
+| **Feed alerts** (`feed-alerts` job) | Sources `gravatar`, `goodreads-currently-reading`, `goodreads-read`, `letterboxd`, `instapaper`, `lastfm`, plus `tmdb`, `openlibrary`, `csp` | Reads `feed-status.json`. One issue per failing source (label `feed-failure`, title `Feed failing: <source>`) assigned to the owner; updated on repeat failures, closed on recovery. Skipped sources are ignored. Runs on `main` and manual runs. Logic in `.github/scripts/feed-alerts.js`. |
+| **Secret scanning, push protection, Dependabot alerts** | The repository | Enabled in repository settings. |
