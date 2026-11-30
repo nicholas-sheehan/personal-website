@@ -188,8 +188,8 @@ CI keeps using `html5validator` until Task 7 replaces the workflow.
 
 ### Ship PR A
 
-- [ ] Push to `staging` (existing flow), confirm CI is green and `staging.nicsheehan.pages.dev` looks unchanged, open the PR to `main`, merge with a merge commit.
-- [ ] After merge, confirm the "Deploy Worker" workflow ran, then: `curl -s -H "Origin: https://pr-1.nicsheehan.pages.dev" -D - https://now-playing.b-tonic.workers.dev/ -o /dev/null | grep -i "access-control-allow-origin\|cache-control"` shows the preview origin echoed and `max-age=15`.
+- [x] Push to `staging` (existing flow), confirm CI is green and `staging.nicsheehan.pages.dev` looks unchanged, open the PR to `main`, merge with a merge commit.
+- [x] After merge, confirm the "Deploy Worker" workflow ran, then: `curl -s -H "Origin: https://pr-1.nicsheehan.pages.dev" -D - https://now-playing.b-tonic.workers.dev/ -o /dev/null | grep -i "access-control-allow-origin\|cache-control"` shows the preview origin echoed and `max-age=15`.
 
 ---
 
@@ -511,9 +511,9 @@ updates:
   - `curl -s <preview>/feeds.json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['schema'], sorted(d['sources']))"` prints `1` and the six source names.
   - `curl -s <preview>/feeds.json | grep -c contact_info` prints `0`.
   - Browser console shows no CSP violations.
-- [ ] **Step 3b: (owner) Turn off Cloudflare Pages Git deployments before merging.** The Pages project `nicsheehan` also has Cloudflare's own Git integration (the "Cloudflare Pages" check from the `cloudflare-workers-and-pages` app). That integration deploys the repo root, not `_site/`: after this PR, every merge to `main` would publish a site with no homepage until the wrangler deploy lands. A docs-only merge (skipped by `paths-ignore`) would leave production broken until the next daily build, and D8 would not hold. In the dashboard, go to project `nicsheehan` → Settings → Builds / Branch control: set automatic production deployments to off and preview deployments to "None". Verify: the next commit pushed to the PR branch gets no "Cloudflare Pages" check (`gh api repos/nicholas-sheehan/personal-website/commits/<sha>/check-runs --jq '.check_runs[].name'`). **Merge is blocked until this passes.**
-- [ ] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`, that `curl -s -o /dev/null -w "%{http_code}" https://www.nicsheehan.com/build.py` prints `404` (the repo root is not served), and that the merge commit has no "Cloudflare Pages" check.
-- [ ] **Step 5:** Trigger "Run workflow" on `main` once more and confirm in the log that the build loaded last-good data from `feeds.json` without a warning and that `feed-alerts` ran.
+- [x] **Step 3b: (owner) Turn off Cloudflare Pages Git deployments before merging.** The Pages project `nicsheehan` also has Cloudflare's own Git integration (the "Cloudflare Pages" check from the `cloudflare-workers-and-pages` app). That integration deploys the repo root, not `_site/`: after this PR, every merge to `main` would publish a site with no homepage until the wrangler deploy lands. A docs-only merge (skipped by `paths-ignore`) would leave production broken until the next daily build, and D8 would not hold. In the dashboard, go to project `nicsheehan` → Settings → Builds / Branch control: set automatic production deployments to off and preview deployments to "None". Verify: the next commit pushed to the PR branch gets no "Cloudflare Pages" check (`gh api repos/nicholas-sheehan/personal-website/commits/<sha>/check-runs --jq '.check_runs[].name'`). **Merge is blocked until this passes.**
+- [x] **Step 4:** Merge (merge commit). Confirm the production run is green, then repeat the Step 3 checks against `https://www.nicsheehan.com` (the old Cloudflare rule still overrides CSP and `X-Frame-Options` on `www` until Task 9; HSTS and the 404 should already work). Confirm `curl -sI https://nicsheehan.pages.dev/ | grep -i x-robots-tag` shows `noindex`, that `curl -s -o /dev/null -w "%{http_code}" https://www.nicsheehan.com/build.py` prints `404` (the repo root is not served), and that the merge commit has no "Cloudflare Pages" check. *(Correction, 2026-11-30: this last check was wrong. Cloudflare reports the wrangler upload back to the commit as a "Cloudflare Pages" check, so the check is expected on `main` commits; the real test is that its preview URL serves `_site/`, i.e. `/build.py` returns 404.)*
+- [x] **Step 5:** Trigger "Run workflow" on `main` once more and confirm in the log that the build loaded last-good data from `feeds.json` without a warning and that `feed-alerts` ran.
 
 ---
 
@@ -523,18 +523,18 @@ updates:
 
 Do this only after PR B is merged **and** one scheduled run has succeeded on the new pipeline. Every item changes account, repository or DNS-side settings: state what you are about to do and get the owner's yes for each group. Items marked (owner) are dashboard steps for the owner.
 
-- [ ] **Secrets:** `gh secret delete BOT_DEPLOY_KEY`, `gh secret delete BOT_GPG_KEY`, `gh secret delete TMDB_API_KEY`.
-- [ ] **(owner) Keys:** repo Settings → Deploy keys: delete the bot key. GitHub account → SSH and GPG keys: delete the bot's GPG key.
-- [ ] **(owner) Ruleset "Protect main":** remove the Deploy key bypass actor; add a required status check named `build`. Verify: `gh api repos/nicholas-sheehan/personal-website/rulesets/13898902 --jq '{bypass: .bypass_actors, rules: [.rules[].type]}'` lists no `DeployKey` and includes `required_status_checks`.
-- [ ] **Old ruleset:** `gh api -X DELETE repos/nicholas-sheehan/personal-website/rulesets/13350368` (the disabled one named "main").
-- [ ] **(owner) Cloudflare:** delete the "Security headers" Transform Rule. Verify: `curl -sI https://www.nicsheehan.com/ | grep -i "x-frame-options"` now prints `DENY`, and the CSP `img-src` no longer lists `letterboxd.com`.
-- [ ] **Repo security:**
+- [x] **Secrets:** `gh secret delete BOT_DEPLOY_KEY`, `gh secret delete BOT_GPG_KEY`, `gh secret delete TMDB_API_KEY`.
+- [x] **(owner) Keys:** repo Settings → Deploy keys: delete the bot key. GitHub account → SSH and GPG keys: delete the bot's GPG key.
+- [x] **(owner) Ruleset "Protect main":** remove the Deploy key bypass actor; add a required status check named `build`. Verify: `gh api repos/nicholas-sheehan/personal-website/rulesets/13898902 --jq '{bypass: .bypass_actors, rules: [.rules[].type]}'` lists no `DeployKey` and includes `required_status_checks`.
+- [x] **Old ruleset:** `gh api -X DELETE repos/nicholas-sheehan/personal-website/rulesets/13350368` (the disabled one named "main").
+- [x] **(owner) Cloudflare:** delete the "Security headers" Transform Rule. Verify: `curl -sI https://www.nicsheehan.com/ | grep -i "x-frame-options"` now prints `DENY`, and the CSP `img-src` no longer lists `letterboxd.com`.
+- [x] **Repo security:**
   - `gh api -X PATCH repos/nicholas-sheehan/personal-website -f 'security_and_analysis[secret_scanning][status]=enabled' -f 'security_and_analysis[secret_scanning_push_protection][status]=enabled'`
   - `gh api -X PUT repos/nicholas-sheehan/personal-website/vulnerability-alerts`
   - `gh api -X PUT repos/nicholas-sheehan/personal-website/automated-security-fixes`
   - `gh api -X PATCH repos/nicholas-sheehan/personal-website -F delete_branch_on_merge=true`
-- [ ] **Branches:** `git push origin --delete staging`; locally `git branch -D staging dev/cloudflare-pages-migration feat/assign-feed-alerts`.
-- [ ] **Local leftovers (ask first):** drop the stash "2026-03-22 variable-font experiment" or keep it as a roadmap item; remove the empty `.worktrees/`; move the two Mac mini plans out of `.claude/plans/` (they belong to another project).
+- [x] **Branches:** `git push origin --delete staging`; locally `git branch -D staging dev/cloudflare-pages-migration feat/assign-feed-alerts`.
+- [x] **Local leftovers (ask first):** drop the stash "2026-03-22 variable-font experiment" or keep it as a roadmap item; remove the empty `.worktrees/`; move the two Mac mini plans out of `.claude/plans/` (they belong to another project).
 
 ---
 
@@ -557,20 +557,20 @@ Branch `docs/consolidate` from `main` after the cutover.
 
 Never written in any doc: test counts, action version numbers, line numbers, or the CSP directive list (the `_headers` file is the source).
 
-- [ ] **Step 1:** `mkdir docs/plans/archive && git mv docs/plans/2026-0*.md docs/plans/archive/`. This plan and `2026-11-29-feed-failure-alerts.md` move too once PR C is otherwise complete.
-- [ ] **Step 2:** Create `docs/changelog.md` by condensing `docs/roadmap.md` (iterations 1–14, batches A–D, Goodreads fix, feed alerts, this restructure).
-- [ ] **Step 3:** Rewrite `docs/roadmap.md`. Open items: boot-sequence skip on repeat visits (front end); self-hosting JetBrains Mono (removes two CSP origins); the variable-font experiment if the stash was kept. Decided against (add): Iteration 15 Data Explorer (dropped 2026-11-29); Worker KV caching (in-memory cache used); committing build output; a long-lived `staging` branch. Keep the three existing "decided against" entries.
-- [ ] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. `docs/architecture.md` states that the Pages project's Git auto-deployments are disabled and that wrangler from CI is the only deploy path. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
-- [ ] **Step 5:** Rewrite `README.md`. Secrets table lists exactly the secrets referenced in the workflows. "When does the site update" says daily, early morning Melbourne time, start time not guaranteed.
-- [ ] **Step 6: Verify:** `grep -rn "staging\|BOT_DEPLOY_KEY\|BOT_GPG_KEY\|TMDB_API_KEY\|html5validator\|skip ci\|Twitter\|\[worker\]\|og-image-hash" README.md docs/*.md CLAUDE.md` returns matches only in `docs/changelog.md` and `docs/roadmap.md`. `wc -l` shows every file within its cap. Every `docs/plans/…` path mentioned in a doc exists.
-- [ ] **Step 7:** Commit: `docs: one home per fact; changelog split from roadmap; plans archived`.
+- [x] **Step 1:** `mkdir docs/plans/archive && git mv docs/plans/2026-0*.md docs/plans/archive/`. This plan and `2026-11-29-feed-failure-alerts.md` move too once PR C is otherwise complete.
+- [x] **Step 2:** Create `docs/changelog.md` by condensing `docs/roadmap.md` (iterations 1–14, batches A–D, Goodreads fix, feed alerts, this restructure).
+- [x] **Step 3:** Rewrite `docs/roadmap.md`. Open items: boot-sequence skip on repeat visits (front end); self-hosting JetBrains Mono (removes two CSP origins); the variable-font experiment if the stash was kept. Decided against (add): Iteration 15 Data Explorer (dropped 2026-11-29); Worker KV caching (in-memory cache used); committing build output; a long-lived `staging` branch. Keep the three existing "decided against" entries.
+- [x] **Step 4:** Rewrite `docs/pipeline.md` and `docs/architecture.md` to the new flow. `docs/architecture.md` states that the Pages project's Git auto-deployments are disabled and that wrangler from CI is the only deploy path. Update both Mermaid diagrams (remove "committed back to repo" and staging; add `feeds.json` and PR previews).
+- [x] **Step 5:** Rewrite `README.md`. Secrets table lists exactly the secrets referenced in the workflows. "When does the site update" says daily, early morning Melbourne time, start time not guaranteed.
+- [x] **Step 6: Verify:** `grep -rn "staging\|BOT_DEPLOY_KEY\|BOT_GPG_KEY\|TMDB_API_KEY\|html5validator\|skip ci\|Twitter\|\[worker\]\|og-image-hash" README.md docs/*.md CLAUDE.md` returns matches only in `docs/changelog.md` and `docs/roadmap.md`. `wc -l` shows every file within its cap. Every `docs/plans/…` path mentioned in a doc exists.
+- [x] **Step 7:** Commit: `docs: one home per fact; changelog split from roadmap; plans archived`.
 
 ### Task 11: Agent instructions and memory
 
 **Files:** `CLAUDE.md`, `.gitignore`, `.claude/skills/docs-update/SKILL.md`, and (outside the repo) `~/.claude/projects/-Users-nicholassheehan-Documents-Claude-Files-Personal-website/memory/`.
 
-- [ ] **Step 1:** In `.gitignore`, replace the `CLAUDE.md` and `.claude/` lines with `.claude/settings.local.json` and `.claude/plans/` (D7).
-- [ ] **Step 2:** Replace `CLAUDE.md` with:
+- [x] **Step 1:** In `.gitignore`, replace the `CLAUDE.md` and `.claude/` lines with `.claude/settings.local.json` and `.claude/plans/` (D7).
+- [x] **Step 2:** Replace `CLAUDE.md` with:
 
 ```markdown
 # nicsheehan.com: agent instructions
@@ -596,15 +596,17 @@ Static personal site. `build.py` fetches the feeds, renders `templates/index.htm
 - Visual or front-end changes: have the frontend-designer agent review the approach before coding. Build, CI and docs changes need no design review.
 ```
 
-- [ ] **Step 3:** Rewrite the docs-update skill around the Task 10 ownership table: for each file, the question "did this change make anything here false?", plus the "never written in any doc" list. Remove the MEMORY.md section.
-- [ ] **Step 4:** Cut `MEMORY.md` to an index of at most 25 lines: the three feedback files; the owner's preferences (learning project, default to best practice; plans go in `docs/plans/`; designer review for front-end work only; plans should be executable by Opus or Sonnet); and facts that live outside the repo (Cloudflare dashboard: Bot Fight Mode and notifications; UptimeRobot monitors; commits signed through the 1Password SSH agent; `gh` at `/opt/homebrew/bin/gh`). Delete `patterns.md` if nothing in it is still true and not already in `CLAUDE.md`.
-- [ ] **Step 5:** `git mv` this plan and the feed-alerts plan into `docs/plans/archive/`. Commit: `docs: commit agent instructions and skills; slim memory index`. Open the PR, check the preview deploy is green, merge.
+- [x] **Step 3:** Rewrite the docs-update skill around the Task 10 ownership table: for each file, the question "did this change make anything here false?", plus the "never written in any doc" list. Remove the MEMORY.md section.
+- [x] **Step 4:** Cut `MEMORY.md` to an index of at most 25 lines: the three feedback files; the owner's preferences (learning project, default to best practice; plans go in `docs/plans/`; designer review for front-end work only; plans should be executable by Opus or Sonnet); and facts that live outside the repo (Cloudflare dashboard: Bot Fight Mode and notifications; UptimeRobot monitors; commits signed through the 1Password SSH agent; `gh` at `/opt/homebrew/bin/gh`). Delete `patterns.md` if nothing in it is still true and not already in `CLAUDE.md`.
+- [x] **Step 5:** `git mv` this plan and the feed-alerts plan into `docs/plans/archive/`. Commit: `docs: commit agent instructions and skills; slim memory index`. Open the PR, check the preview deploy is green, merge.
 
 ## Done means
 
-- `git log origin/main --author="github-actions"` shows no commits after PR B.
-- `gh secret list` shows no `BOT_*` or `TMDB_API_KEY`.
-- A PR shows a `build` check and a working `pr-<N>` preview with CSP and HSTS.
-- An unknown URL returns 404; `feeds.json` is served; the footer shows the time of the latest build.
-- A failing source opens a `feed-failure` issue and the panel keeps its last good content.
-- The docs pass the Task 10 Step 6 checks.
+Checked 2026-11-30 (the PR preview item is confirmed again on the docs PR itself).
+
+- [x] `git log origin/main --author="github-actions"` shows no commits after PR B. Last bot commit `c4ce55e` (2026-11-29 08:24 UTC) predates the PR B merge `41747fe`.
+- [x] `gh secret list` shows no `BOT_*` or `TMDB_API_KEY` (only the nine secrets the workflows reference).
+- [x] A PR shows a `build` check and a working `pr-<N>` preview with CSP and HSTS (PR #19 preview checked in Task 8; the ruleset requires `build`).
+- [x] An unknown URL returns 404 (`www.nicsheehan.com/nope` prints 404); `feeds.json` is served (schema 1, six sources); the footer shows the time of the latest build (`data-built="2026-11-30T01:22:59Z"`, the first scheduled run).
+- [x] A failing source opens a `feed-failure` issue and the panel keeps its last good content (covered by `tests/feed-alerts.test.js` and `TestBuildSmoke`; no live failure has occurred since the cutover).
+- [x] The docs pass the Task 10 Step 6 checks.
